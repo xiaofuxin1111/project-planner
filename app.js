@@ -1,0 +1,3511 @@
+/* ============================================
+   团队日程工作台（TeamFlow）- 应用核心逻辑
+   ============================================ */
+
+/* ===== 配置常量 ===== */
+
+// 项目颜色
+const COLORS = {
+  'p1': '#E8929F', // 项目A - 玫瑰粉
+  'p2': '#7EC4A8', // 孵化博主 - 薄荷绿
+  'p3': '#E5C088', // 写书 - 琥珀金
+};
+
+// 视频项目A 工作流模板 (11步) — 每步固定"第几天"（dayOffset，相对剧集锚定日）
+// day 1: 定选题 + 提交大纲
+// day 2: AI编程操作
+// day 3: 提交文案
+// day 4: 修改文案
+// day 5: 拍摄 + 粗剪/分镜头整理
+// day 6: 精剪
+// day 7: 视频审核+修改意见 + 制作封面 + 发布
+const WORKFLOW_IP = [
+  { step: 1,  name: '定选题',             assigneeId: 'u1', timeOfDay: 'morning',   dependsOn: [],     dayOffset: 1 },
+  { step: 2,  name: '提交大纲',           assigneeId: 'u1', timeOfDay: 'afternoon', dependsOn: [1],    dayOffset: 1 },
+  { step: 3,  name: 'AI编程操作',         assigneeId: 'u1', timeOfDay: 'all-day',   dependsOn: [2],    dayOffset: 2 },
+  { step: 4,  name: '提交文案',           assigneeId: 'u1', timeOfDay: 'afternoon', dependsOn: [3],    dayOffset: 3 },
+  { step: 5,  name: '修改文案',           assigneeId: 'u1', timeOfDay: 'afternoon', dependsOn: [4],    dayOffset: 4 },
+  { step: 6,  name: '拍摄',               assigneeId: 'u1', timeOfDay: 'morning',   dependsOn: [5],    dayOffset: 5 },
+  { step: 7,  name: '粗剪/分镜头整理',    assigneeId: 'u1', timeOfDay: 'afternoon', dependsOn: [6],    dayOffset: 5 },
+  { step: 8,  name: '精剪',               assigneeId: 'u5', timeOfDay: 'all-day',   dependsOn: [7],    dayOffset: 6 },
+  { step: 9,  name: '视频审核+修改意见',  assigneeId: 'u1', timeOfDay: 'evening',   dependsOn: [8],    dayOffset: 7 },
+  { step: 10, name: '制作封面',           assigneeId: 'u1', timeOfDay: 'morning',   dependsOn: [9],    dayOffset: 7 },
+  { step: 11, name: '发布',               assigneeId: 'u1', timeOfDay: 'evening',   dependsOn: [9,10], dayOffset: 7 },
+];
+
+// 视频项目B 工作流模板 (9步) — 沿用项目A 的天数分配思路
+// day 1: 定选题 + 提交大纲
+// day 2: 提交文案
+// day 3: 修改文案
+// day 4: 拍摄
+// day 5: 精剪
+// day 6: 视频审核+修改意见
+// day 7: 制作封面 + 发布
+const WORKFLOW_INCUBATE = [
+  { step: 1, name: '定选题',             assigneeId: 'u2', timeOfDay: 'morning',   dependsOn: [],    dayOffset: 1 },
+  { step: 2, name: '提交大纲',           assigneeId: 'u2', timeOfDay: 'afternoon', dependsOn: [1],   dayOffset: 1 },
+  { step: 3, name: '提交文案',           assigneeId: 'u2', timeOfDay: 'morning',   dependsOn: [2],   dayOffset: 2 },
+  { step: 4, name: '修改文案',           assigneeId: 'u2', timeOfDay: 'afternoon', dependsOn: [3],   dayOffset: 3 },
+  { step: 5, name: '拍摄',               assigneeId: 'u8', timeOfDay: 'all-day',   dependsOn: [4],   dayOffset: 4 },
+  { step: 6, name: '精剪',               assigneeId: 'u5', timeOfDay: 'all-day',   dependsOn: [5],   dayOffset: 5 },
+  { step: 7, name: '视频审核+修改意见',  assigneeId: 'u1', timeOfDay: 'evening',   dependsOn: [6],   dayOffset: 6 },
+  { step: 8, name: '制作封面',           assigneeId: 'u1', timeOfDay: 'morning',   dependsOn: [7],   dayOffset: 7 },
+  { step: 9, name: '发布',               assigneeId: 'u8', timeOfDay: 'evening',   dependsOn: [8],   dayOffset: 7 },
+];
+
+// 时段选项（任务工期下拉）
+const TIME_OF_DAY_OPTIONS = [
+  { value: 'morning', label: '🌅 上午', icon: '🌅' },
+  { value: 'afternoon', label: '☀️ 下午', icon: '☀️' },
+  { value: 'evening', label: '🌙 晚上', icon: '🌙' },
+  { value: 'all-day', label: '📌 全天', icon: '📌' },
+];
+function getTimeOfDayMeta(value) {
+  return TIME_OF_DAY_OPTIONS.find(o => o.value === value) || TIME_OF_DAY_OPTIONS[0];
+}
+
+/* ===== 工具函数 ===== */
+const Utils = {
+  uid() { return 'id_' + Math.random().toString(36).substr(2, 9) + Date.now().toString(36); },
+
+  // 日期解析: 'YYYY-MM-DD' -> Date
+  parseDate(s) {
+    if (!s) return null;
+    const d = new Date(s + 'T00:00:00');
+    return isNaN(d.getTime()) ? null : d;
+  },
+
+  // 日期格式化: Date -> 'YYYY-MM-DD'
+  formatDate(d) {
+    if (!d) return '';
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  },
+
+  // 格式化为显示: 'YYYY-MM-DD' -> 'MM/DD'
+  formatDateShort(s) {
+    if (!s) return '';
+    const parts = s.split('-');
+    return `${parts[1]}/${parts[2]}`;
+  },
+
+  // 格式化为中文显示: 'YYYY-MM-DD' -> '8月18日'
+  formatDateCN(s) {
+    if (!s) return '';
+    const d = this.parseDate(s);
+    return `${d.getMonth() + 1}月${d.getDate()}日`;
+  },
+
+  // 添加天数
+  addDays(date, days) {
+    const d = new Date(date);
+    d.setDate(d.getDate() + days);
+    return d;
+  },
+
+  // 日期差 (天)
+  diffDays(d1, d2) {
+    const a = this.parseDate(d1) || new Date();
+    const b = this.parseDate(d2) || new Date();
+    return Math.round((a - b) / (1000 * 60 * 60 * 24));
+  },
+
+  // 判断是否同一天
+  isSameDay(d1, d2) {
+    return this.formatDate(d1) === this.formatDate(d2);
+  },
+
+  // 判断日期范围是否重叠
+  rangesOverlap(start1, end1, start2, end2) {
+    const s1 = this.parseDate(start1);
+    const e1 = this.parseDate(end1);
+    const s2 = this.parseDate(start2);
+    const e2 = this.parseDate(end2);
+    return s1 <= e2 && s2 <= e1;
+  },
+
+  // 时段感知的冲突判断：
+  // - 日期范围不重叠 → 不冲突
+  // - 重叠时遍历每个重叠日：
+  //   · 单日任务当天占用其 timeOfDay（上午/下午/晚上/全天）
+  //   · 跨天区间任务每天按 all-day 占用
+  //   · 规则：all-day 与任意冲突；两个非 all-day 相同时段冲突；两个非 all-day 不同时段不冲突
+  // 任一重叠日冲突 → 整体冲突
+  tasksTimeConflict(t1, t2) {
+    if (!this.rangesOverlap(t1.startDate, t1.endDate, t2.startDate, t2.endDate)) return false;
+    const start = new Date(Math.max(this.parseDate(t1.startDate).getTime(), this.parseDate(t2.startDate).getTime()));
+    const end = new Date(Math.min(this.parseDate(t1.endDate).getTime(), this.parseDate(t2.endDate).getTime()));
+    const todOf = (task, dateStr) => {
+      // 单日任务用其 timeOfDay；跨天区间任务每天都是 all-day
+      const isSingle = task.startDate === task.endDate;
+      if (!isSingle) return 'all-day';
+      return task.timeOfDay || task.duration || 'morning';
+    };
+    let d = new Date(start);
+    while (d <= end) {
+      const ds = this.formatDate(d);
+      const a = todOf(t1, ds);
+      const b = todOf(t2, ds);
+      const conflict = (a === 'all-day' || b === 'all-day') ? true : (a === b);
+      if (conflict) return true;
+      d = this.addDays(d, 1);
+    }
+    return false;
+  },
+
+  // 获取周一
+  getMonday(date) {
+    const d = new Date(date);
+    const day = d.getDay();
+    const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+    return new Date(d.setDate(diff));
+  },
+
+  // 获取一周的日期数组
+  getWeekDays(date) {
+    const monday = this.getMonday(date);
+    return Array.from({ length: 7 }, (_, i) => this.addDays(monday, i));
+  },
+
+  // 是否周末
+  isWeekend(date) {
+    const day = (date instanceof Date ? date : this.parseDate(date)).getDay();
+    return day === 0 || day === 6;
+  },
+
+  // 是否今天
+  isToday(date) {
+    return this.isSameDay(date, new Date());
+  },
+
+  // 获取日期范围内的所有日期
+  getDateRangeArray(startStr, endStr) {
+    const start = this.parseDate(startStr);
+    const end = this.parseDate(endStr);
+    if (!start || !end) return [];
+    const arr = [];
+    let d = new Date(start);
+    while (d <= end) {
+      arr.push(this.formatDate(d));
+      d = this.addDays(d, 1);
+    }
+    return arr;
+  },
+
+  // 创建 DOM 元素
+  el(tag, props = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const key in props) {
+      if (key === 'className') node.className = props[key];
+      else if (key === 'innerHTML') node.innerHTML = props[key];
+      else if (key === 'textContent') node.textContent = props[key];
+      else if (key === 'style' && typeof props[key] === 'object') {
+        Object.assign(node.style, props[key]);
+      } else if (key.startsWith('on') && typeof props[key] === 'function') {
+        node.addEventListener(key.slice(2).toLowerCase(), props[key]);
+      } else if (key === 'dataset' && typeof props[key] === 'object') {
+        Object.assign(node.dataset, props[key]);
+      } else {
+        node.setAttribute(key, props[key]);
+      }
+    }
+    const kids = Array.isArray(children) ? children : [children];
+    kids.forEach(c => {
+      if (c == null) return;
+      if (typeof c === 'string' || typeof c === 'number') node.appendChild(document.createTextNode(String(c)));
+      else node.appendChild(c);
+    });
+    return node;
+  },
+
+  // 显示 Toast
+  showToast(msg, type = 'info') {
+    const icons = { success: '✓', error: '✕', info: 'ℹ', warning: '⚠' };
+    const toast = this.el('div', { className: `toast ${type}` }, [
+      this.el('span', { textContent: icons[type] || '' }),
+      this.el('span', { textContent: msg }),
+    ]);
+    document.getElementById('toastContainer').appendChild(toast);
+    setTimeout(() => { toast.style.opacity = '0'; setTimeout(() => toast.remove(), 300); }, 3000);
+  },
+
+  // 转义 HTML
+  escape(s) {
+    const div = document.createElement('div');
+    div.textContent = s || '';
+    return div.innerHTML;
+  },
+};
+
+/* ===== 云端同步层（Supabase PostgreSQL + 5 秒轮询） =====
+   策略：整个工作台状态作为云端一行存储（id=state-v1），5 秒轮询拉取；
+   多人编辑为"后写覆盖"，配合 clientId 抑制自己的回声。
+   API 与 postgREST 完全兼容（Supabase 是 postgREST 鼻祖）。
+
+   ⚠️ 开源版说明：数据库连接信息不再硬编码，首次使用时会弹出配置向导，
+   配置保存在浏览器 localStorage，团队每个成员各自配置一次即可。 */
+const CloudSync = {
+  TABLE: 'workbench',
+  ROW_ID: 'state-v1',
+  POLL_INTERVAL_MS: 5000,
+  CONFIG_KEY: 'teamflow_supabase_config',
+  app: null, db: null, pollTimer: null,
+  status: 'offline',          // offline | connecting | online
+  pushTimer: null,
+  onRemoteChange: null,
+  clientId: null,
+  lastServerRev: 0,
+  enabled: typeof window !== 'undefined' && typeof window.supabase !== 'undefined',
+
+  // 读取本地保存的 Supabase 连接配置
+  getConfig() {
+    try {
+      const raw = localStorage.getItem(this.CONFIG_KEY);
+      if (!raw) return null;
+      const cfg = JSON.parse(raw);
+      if (cfg && cfg.url && cfg.key) {
+        // 容错：去掉误粘贴的 /rest/v1 后缀和尾部斜杠
+        const url = String(cfg.url).trim().replace(/\/+$/, '').replace(/\/rest\/v1.*$/, '');
+        return { url, key: String(cfg.key).trim() };
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  },
+
+  // 保存连接配置（开源版：用户自己填自己的 Supabase 项目）
+  setConfig(url, key) {
+    const cleanUrl = String(url).trim().replace(/\/+$/, '').replace(/\/rest\/v1.*$/, '');
+    localStorage.setItem(this.CONFIG_KEY, JSON.stringify({ url: cleanUrl, key: String(key).trim() }));
+  },
+
+  clearConfig() {
+    try { localStorage.removeItem(this.CONFIG_KEY); } catch (e) {}
+  },
+
+  // 初始化：读取配置 → 匿名登录 → 拉云端 → 决定应用还是上传 → 开 5 秒轮询
+  async init(onRemoteChange) {
+    this.onRemoteChange = onRemoteChange;
+    try {
+      this.clientId = localStorage.getItem('teamflow_client_id');
+      if (!this.clientId) {
+        this.clientId = 'c_' + Utils.uid();
+        localStorage.setItem('teamflow_client_id', this.clientId);
+      }
+    } catch (e) { this.clientId = 'c_' + Utils.uid(); }
+
+    if (!this.enabled) { this.setStatus('offline'); Utils.showToast('Supabase SDK 未加载，请检查网络', 'warning'); return; }
+
+    const cfg = this.getConfig();
+    if (!cfg) {
+      // 首次使用：弹出配置向导，让用户填自己的 Supabase 项目
+      this.setStatus('offline');
+      Modals.showCloudConfig();
+      return;
+    }
+
+    try {
+      this.setStatus('connecting');
+      this.app = window.supabase.createClient(cfg.url, cfg.key, {
+        auth: { persistSession: true, autoRefreshToken: true }
+      });
+      this.db = this.app; // Supabase client 本身就具备 .from().select() 接口
+
+      // Supabase 匿名登录：默认 anon key 已是匿名身份；若需要 user 身份进行 RLS，再 signInAnonymously
+      const { data: sess, error: sessErr } = await this.app.auth.getSession();
+      console.log('[CloudSync] getSession =', sess ? 'has session' : 'no session', sessErr);
+      if (!sess || !sess.session) {
+        try {
+          const { data: anonRes, error: anonErr } = await this.app.auth.signInAnonymously();
+          console.log('[CloudSync] signInAnonymously =', anonRes, anonErr);
+        } catch (e2) { console.warn('[CloudSync] signInAnonymously skip', e2); }
+      }
+
+      const cloudState = await this.fetchOnce();
+      if (cloudState && cloudState.users) {
+        Store.data = cloudState;
+        Store.saveLocal();
+        this.lastServerRev = (cloudState.meta && cloudState.meta.rev) || 0;
+        if (this.onRemoteChange) this.onRemoteChange();
+        this.setStatus('online');
+      } else {
+        await this.pushNow();
+        this.lastServerRev = (Store.data.meta && Store.data.meta.rev) || 0;
+        this.setStatus('online');
+      }
+
+      this.startPolling();
+    } catch (e) {
+      console.error('CloudSync init error:', e);
+      this.setStatus('offline');
+      const dump = (() => {
+        try { return JSON.stringify(e, Object.getOwnPropertyNames(e), 2); }
+        catch (_) { try { return String(e); } catch (__) { return '[unserializable]'; } }
+      })();
+      Utils.showToast('云同步失败：' + dump, 'warning', 9000);
+    }
+  },
+
+  // 一次性拉取云端最新一行（轮询和首次都用）
+  async fetchOnce() {
+    if (!this.db) return null;
+    try {
+      // CloudBase rdb = postgREST 风格：select 永远返回数组；用 limit(1) 安全取单行
+      // 列名 state 是 PostgreSQL 保留字 → 改用 data
+      const { data, error } = await this.db.from(this.TABLE)
+        .select('*')
+        .eq('id', this.ROW_ID)
+        .limit(1);
+      if (error) {
+        // 展开错误对象进 Toast
+        const dump = JSON.stringify(error, Object.getOwnPropertyNames(error), 2);
+        throw new Error('SELECT 400: ' + dump);
+      }
+      if (!data || data.length === 0) return null;
+      const row = data[0];
+      // 行结构来自 SELECT *，可能是 { id, data: {...}, updated_at, ... }
+      // 优先取 data 列，否则整行视为状态体
+      const state = (row.data !== undefined && row.data !== null) ? row.data : row;
+      if (!state || typeof state !== 'object') return null;
+      const cloned = { ...state };
+      delete cloned.id;
+      return cloned;
+    } catch (e) {
+      throw e;
+    }
+  },
+
+  startPolling() {
+    if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = null; }
+    this.pollTimer = setInterval(() => this.pollOnce(), this.POLL_INTERVAL_MS);
+  },
+
+  async pollOnce() {
+    if (this.status !== 'online') this.setStatus('connecting');
+    const remote = await this.fetchOnce();
+    if (!remote) {
+      // 拉不到可能是网络抖动或表还没建，状态先降级但不刷 UI
+      if (this.status === 'online') this.setStatus('connecting');
+      return;
+    }
+    this.setStatus('online');
+    const remoteRev = (remote.meta && remote.meta.rev) || 0;
+    if (remoteRev <= this.lastServerRev) return;       // 没新东西
+    const remoteClientId = remote.meta && remote.meta.clientId;
+    if (remoteClientId === this.clientId) {
+      // 是自己的回声，只更新 rev 标记
+      this.lastServerRev = remoteRev;
+      return;
+    }
+    // 别人改了 → 覆盖本地并刷新
+    Store.data = remote;
+    Store.saveLocal();
+    this.lastServerRev = remoteRev;
+    if (this.onRemoteChange) this.onRemoteChange();
+    Utils.showToast(`☁️ 已同步 ${(remote.meta && remote.meta.updatedBy) || '队友'} 的改动`, 'info');
+  },
+
+  push() {
+    if (!this.enabled || !this.db) return;
+    clearTimeout(this.pushTimer);
+    this.pushTimer = setTimeout(() => this.pushNow(), 500);
+  },
+
+  async pushNow() {
+    if (!this.enabled || !this.db || !Store.data) return;
+    try {
+      const meta = Store.data.meta || {};
+      meta.rev = (meta.rev || 0) + 1;
+      meta.updatedAt = new Date().toISOString();
+      meta.updatedBy = (Store.getCurrentUser() && Store.getCurrentUser().name) || '未知';
+      meta.clientId = this.clientId;
+      Store.data.meta = meta;
+
+      // 把整个状态塞到 JSONB 列 data（列名不能用 PG 保留字 state），id 固定以支持 upsert
+      const row = { id: this.ROW_ID, data: Store.data, updated_at: meta.updatedAt, updated_by: meta.updatedBy, client_id: this.clientId };
+      const { error } = await this.db.from(this.TABLE)
+        .upsert(row, { onConflict: 'id' });
+      if (error) {
+        const dump = JSON.stringify(error, Object.getOwnPropertyNames(error), 2);
+        throw new Error('UPSERT 400: ' + dump);
+      }
+      this.lastServerRev = meta.rev;
+      this.setStatus('online');
+    } catch (e) {
+      console.error('Cloud push error:', e);
+      this.setStatus('offline');
+      const dump = (() => {
+        try { return JSON.stringify(e, Object.getOwnPropertyNames(e), 2); }
+        catch (_) { return String(e); }
+      })();
+      Utils.showToast('云端写入失败：' + dump, 'warning', 9000);
+    }
+  },
+
+  setStatus(s) {
+    if (this.status === s) return;
+    this.status = s;
+    const el = document.getElementById('syncStatus');
+    if (!el) return;
+    const map = {
+      online:     { icon: '☁️', text: '已同步', cls: 'sync-online' },
+      connecting: { icon: '🔄', text: '同步中…', cls: 'sync-connecting' },
+      offline:    { icon: '📴', text: '离线', cls: 'sync-offline' },
+    };
+    const m = map[s] || map.offline;
+    el.className = 'sync-status ' + m.cls;
+    el.innerHTML = `<span class="sync-dot"></span>${m.icon} ${m.text}`;
+  },
+};
+
+/* ===== 数据存储层 ===== */
+const Store = {
+  STORAGE_KEY: 'teamflow_workspace_v1',
+  data: null,
+
+  load() {
+    try {
+      const raw = localStorage.getItem(this.STORAGE_KEY);
+      if (raw) {
+        this.data = JSON.parse(raw);
+        return;
+      }
+    } catch (e) { console.error('Load error:', e); }
+    this.initSeedData();
+  },
+
+  // 只写本地（云端同步、离线缓存共用）
+  saveLocal() {
+    try {
+      localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.data));
+    } catch (e) { console.error('Save error:', e); }
+  },
+
+  // 双写：本地 + 云端（云端失败不影响本地）
+  save() {
+    this.saveLocal();
+    CloudSync.push();
+  },
+
+  reset() {
+    localStorage.removeItem(this.STORAGE_KEY);
+    this.initSeedData();
+  },
+
+  // 获取数据
+  getUsers() { return this.data.users; },
+  getProjects() { return this.data.projects; },
+  getEpisodes(projectId) {
+    return projectId ? this.data.episodes.filter(e => e.projectId === projectId) : this.data.episodes;
+  },
+  getEpisode(id) { return this.data.episodes.find(e => e.id === id); },
+  getTasks(episodeId) {
+    return episodeId ? this.data.tasks.filter(t => t.episodeId === episodeId) : this.data.tasks;
+  },
+  getTask(id) { return this.data.tasks.find(t => t.id === id); },
+  getProject(id) { return this.data.projects.find(p => p.id === id); },
+  getUser(id) { return this.data.users.find(u => u.id === id); },
+  getCurrentUser() { return this.getUser(this.data.currentUser); },
+  setCurrentUser(id) { this.data.currentUser = id; this.save(); },
+  // 兼容老的单 assigneeId 字段，新数据优先读 assigneeIds 数组
+  getTaskAssigneeIds(task) {
+    if (!task) return [];
+    if (Array.isArray(task.assigneeIds) && task.assigneeIds.length) return task.assigneeIds;
+    if (task.assigneeId) return [task.assigneeId];
+    return [];
+  },
+
+  // 取项目对应工作流模板
+  getWorkflow(projectId) {
+    if (projectId === 'p1') return WORKFLOW_IP;
+    if (projectId === 'p2') return WORKFLOW_INCUBATE;
+    return [];
+  },
+
+  // 添加剧集（自动生成任务模板，dayOffset 决定每天落在第几天）
+  addEpisode(projectId, name, startDateStr) {
+    const workflow = this.getWorkflow(projectId);
+    const anchorDate = startDateStr || Utils.formatDate(new Date());
+    const episode = this.createEpisodeShell(projectId, name, anchorDate, workflow);
+    this.createTasksFromWorkflow(episode, workflow, anchorDate, 'todo');
+    this.save();
+    return episode;
+  },
+
+  // 创建剧集壳（含 anchorDate 和 defaultAssignees 覆写）
+  createEpisodeShell(projectId, name, anchorDate, workflow) {
+    // 复制工作流级默认负责人作为剧集级覆写的初始值
+    // 这样每剧集仍可独立微调，不影响其他剧集
+    const wfDefaults = this.getWorkflowDefaults(projectId);
+    const defaultAssignees = {};
+    workflow.forEach(t => {
+      defaultAssignees[t.step] = [...(wfDefaults[t.step] || [t.assigneeId])];
+    });
+    const episode = {
+      id: Utils.uid(),
+      projectId,
+      name,
+      progress: 0,
+      status: 'planning',
+      anchorDate,
+      defaultAssignees,
+      createdAt: new Date().toISOString(),
+    };
+    this.data.episodes.push(episode);
+    return episode;
+  },
+
+  // 按工作流模板生成任务（每个 step 落在 anchorDate + (dayOffset-1)）
+  createTasksFromWorkflow(episode, workflow, anchorDate, status) {
+    const baseDate = Utils.parseDate(anchorDate);
+    const epDefaults = (episode && episode.defaultAssignees) || {};
+    const wfDefaults = this.getWorkflowDefaults(episode.projectId);
+    workflow.forEach(tmpl => {
+      const offsetDays = (tmpl.dayOffset || 1) - 1;
+      const taskStart = Utils.addDays(baseDate, offsetDays);
+      // 取有效默认负责人（剧集覆写 > 工作流默认 > 模板）
+      const eff = (epDefaults[tmpl.step] && epDefaults[tmpl.step].length)
+        ? epDefaults[tmpl.step]
+        : ((wfDefaults[tmpl.step] && wfDefaults[tmpl.step].length)
+            ? wfDefaults[tmpl.step]
+            : [tmpl.assigneeId]);
+      const task = {
+        id: Utils.uid(),
+        episodeId: episode.id,
+        projectId: episode.projectId,
+        step: tmpl.step,
+        name: tmpl.name,
+        assigneeId: eff[0], // 主负责人取第一个，多人在 assigneeIds
+        assigneeIds: [...eff], // 完整多人列表（兼容旧字段）
+        startDate: Utils.formatDate(taskStart),
+        endDate: Utils.formatDate(taskStart),
+        timeOfDay: tmpl.timeOfDay || 'morning',
+        duration: tmpl.timeOfDay || 'morning',
+        status,
+        isParallel: !!tmpl.isParallel,
+        dependsOn: [...(tmpl.dependsOn || [])],
+      };
+      this.data.tasks.push(task);
+    });
+  },
+
+  // 添加自定义任务（写书项目）
+  addCustomTask(episodeId, projectId, name, assigneeId, startDate, endDate, timeOfDay = 'morning') {
+    const task = {
+      id: Utils.uid(),
+      episodeId,
+      projectId,
+      step: this.data.tasks.filter(t => t.episodeId === episodeId).length + 1,
+      name,
+      assigneeId,
+      startDate,
+      endDate,
+      timeOfDay,
+      duration: timeOfDay, // 兼容旧字段
+      status: 'todo',
+      isParallel: false,
+      dependsOn: [],
+    };
+    this.data.tasks.push(task);
+    this.save();
+    return task;
+  },
+
+  // 添加写书章节
+  addBookChapter(name, startDate) {
+    const episode = {
+      id: Utils.uid(),
+      projectId: 'p3',
+      name,
+      progress: 0,
+      status: 'planning',
+      createdAt: new Date().toISOString(),
+    };
+    this.data.episodes.push(episode);
+    this.save();
+    return episode;
+  },
+
+  // 更新任务
+  updateTask(id, updates) {
+    const task = this.getTask(id);
+    if (!task) return null;
+    Object.assign(task, updates);
+    this.updateEpisodeProgress(task.episodeId);
+    this.save();
+    return task;
+  },
+
+  // 更新任务日期并自动向后延展：修改任务 T 后，所有 step>T 且 status!='done' 的任务按相同天数延展
+  updateTaskAndCascade(taskId, updates) {
+    const task = this.getTask(taskId);
+    if (!task) return null;
+    const beforeStart = task.startDate;
+    Object.assign(task, updates);
+    this.updateEpisodeProgress(task.episodeId);
+    this.cascadeEpisodeDates(task.episodeId, taskId, beforeStart);
+    this.save();
+    return task;
+  },
+
+  // 级联：把 fromTask 之后的未完成任务按 delta 天延展
+  cascadeEpisodeDates(episodeId, fromTaskId, beforeStart) {
+    const episode = this.getEpisode(episodeId);
+    if (!episode) return;
+    const workflow = this.getWorkflow(episode.projectId);
+    const fromTask = this.getTask(fromTaskId);
+    if (!fromTask) return;
+    if (!beforeStart) beforeStart = fromTask.startDate;
+    const tmpl = workflow.find(w => w.step === fromTask.step);
+    if (!tmpl || !episode.anchorDate) {
+      // 没找到模板（如写书任务） → 不级联
+      return;
+    }
+    // 计划开始日 = anchorDate + (dayOffset-1)
+    const expectedStart = Utils.formatDate(Utils.addDays(Utils.parseDate(episode.anchorDate), (tmpl.dayOffset || 1) - 1));
+    const delta = Utils.diffDays(fromTask.startDate, expectedStart);
+    if (delta === 0) return;
+    // 更新锚定日（这样后续再次修改仍以新锚定日为基准）
+    if (tmpl.dayOffset === 1) {
+      episode.anchorDate = fromTask.startDate;
+    }
+    // 后续未完成任务：endDate / startDate 同时延展 delta 天
+    this.data.tasks.forEach(t => {
+      if (t.episodeId !== episodeId) return;
+      if (t.id === fromTaskId) return;
+      if (t.step <= fromTask.step) return;
+      if (t.status === 'done') return;
+      const ws = t.endDate ? Utils.diffDays(t.endDate, t.startDate) : 0;
+      const newStart = Utils.formatDate(Utils.addDays(Utils.parseDate(t.startDate), delta));
+      const newEnd = Utils.formatDate(Utils.addDays(Utils.parseDate(newStart), ws));
+      t.startDate = newStart;
+      t.endDate = newEnd;
+    });
+  },
+
+  // === 工作流级默认负责人（按业务线共享，新建剧集沿用） ===
+  getWorkflowDefaults(projectId) {
+    if (!this.data.workflowDefaults) this.data.workflowDefaults = {};
+    if (!this.data.workflowDefaults[projectId]) this.data.workflowDefaults[projectId] = {};
+    return this.data.workflowDefaults[projectId];
+  },
+
+  // 读取某 step 的有效默认负责人：剧集级覆写 > 工作流级默认 > 工作流模板
+  getEffectiveDefaultAssignee(episodeId, step) {
+    const episode = this.getEpisode(episodeId);
+    if (!episode) return null;
+    if (episode.defaultAssignees && episode.defaultAssignees[step]) {
+      return episode.defaultAssignees[step];
+    }
+    const wf = this.getWorkflowDefaults(episode.projectId);
+    if (wf[step]) return wf[step];
+    const tmpl = this.getWorkflow(episode.projectId).find(t => t.step === step);
+    return tmpl ? [tmpl.assigneeId] : [];
+  },
+
+  // 写入工作流级默认负责人；step → [userId, ...]
+  // 已有剧集的 defaultAssignees 已存在的覆写值会被保留；未改过的（即等于旧工作流模板）会被一起更新
+  setWorkflowDefaultAssignee(projectId, step, assigneeIds, oldTemplateIds) {
+    const wf = this.getWorkflowDefaults(projectId);
+    wf[step] = [...assigneeIds];
+    this.data.episodes.forEach(ep => {
+      if (ep.projectId !== projectId) return;
+      if (!ep.defaultAssignees) ep.defaultAssignees = {};
+      const prev = ep.defaultAssignees[step];
+      // 如果之前是空 / 与模板相同 / 与当前工作流默认值相同，认为没改过 → 同步更新
+      const prevIds = prev || [];
+      const isUnchanged = !prevIds.length
+        || (oldTemplateIds && JSON.stringify(prevIds) === JSON.stringify(oldTemplateIds))
+        || JSON.stringify(prevIds) === JSON.stringify(wf[step] || []);
+      if (isUnchanged) {
+        ep.defaultAssignees[step] = [...assigneeIds];
+      }
+    });
+    this.save();
+  },
+
+  // 删除任务
+  deleteTask(id) {
+    const idx = this.data.tasks.findIndex(t => t.id === id);
+    if (idx === -1) return;
+    const task = this.data.tasks[idx];
+    this.data.tasks.splice(idx, 1);
+    // 移除其他任务对此任务的依赖
+    this.data.tasks.forEach(t => {
+      t.dependsOn = t.dependsOn.filter(d => d !== task.step || t.episodeId !== task.episodeId);
+    });
+    this.updateEpisodeProgress(task.episodeId);
+    this.save();
+  },
+
+  // 删除剧集
+  deleteEpisode(id) {
+    const idx = this.data.episodes.findIndex(e => e.id === id);
+    if (idx === -1) return;
+    this.data.episodes.splice(idx, 1);
+    this.data.tasks = this.data.tasks.filter(t => t.episodeId !== id);
+    this.save();
+  },
+
+  // 标记剧集为已完成
+  completeEpisode(id) {
+    const episode = this.data.episodes.find(e => e.id === id);
+    if (!episode) return;
+    episode.status = 'done';
+    episode.progress = 100;
+    episode.completedAt = new Date().toISOString();
+    // 把该剧集所有未完成任务也标记为完成
+    this.data.tasks.forEach(t => {
+      if (t.episodeId === id && t.status !== 'done') {
+        t.status = 'done';
+      }
+    });
+    this.save();
+  },
+
+  // 取消完成（重新激活剧集）
+  uncompleteEpisode(id) {
+    const episode = this.data.episodes.find(e => e.id === id);
+    if (!episode) return;
+    episode.status = 'in_progress';
+    episode.progress = 50;
+    episode.completedAt = null;
+    this.save();
+  },
+
+  // 更新剧集进度
+  updateEpisodeProgress(episodeId) {
+    const tasks = this.getTasks(episodeId);
+    if (tasks.length === 0) return;
+    const doneCount = tasks.filter(t => t.status === 'done').length;
+    const episode = this.getEpisode(episodeId);
+    if (!episode) return;
+    episode.progress = Math.round((doneCount / tasks.length) * 100);
+    if (episode.progress === 100) episode.status = 'done';
+    else if (episode.progress > 0) episode.status = 'in_progress';
+    else episode.status = 'planning';
+  },
+
+  // 更新剧集名称
+  updateEpisodeName(id, name) {
+    const episode = this.data.episodes.find(e => e.id === id);
+    if (!episode) return;
+    const newName = (name || '').trim();
+    if (!newName || newName === episode.name) return;
+    episode.name = newName;
+    this.save();
+  },
+
+  // 解析工期字符串为天数
+  parseDuration(duration) {
+    if (!duration) return 1;
+    if (duration.includes('半天')) return 1;
+    const match = duration.match(/(\d+)\s*~?\s*(\d+)?\s*天/);
+    if (match) {
+      if (match[2]) return parseInt(match[2]); // 取上限: "1~2天" -> 2
+      return parseInt(match[1]);
+    }
+    return 1;
+  },
+
+  // 获取用户名
+  getAssigneeName(task) {
+    const user = this.getUser(task.assigneeId);
+    return user ? user.name : '未分配';
+  },
+
+  /* ===== 初始化种子数据 ===== */
+  initSeedData() {
+    this.data = {
+      users: [
+        { id: 'u1', name: '成员1', role: '负责人', avatar: '👩‍💼' },
+        { id: 'u2', name: '成员2', role: '成员', avatar: '🧑‍💻' },
+        { id: 'u3', name: '成员3', role: '成员', avatar: '👤' },
+        { id: 'u4', name: '成员4', role: '成员', avatar: '👤' },
+        { id: 'u5', name: '成员5', role: '外部协作', avatar: '🎬' },
+        { id: 'u6', name: '成员6', role: '外部协作', avatar: '🎬' },
+        { id: 'u7', name: '成员7', role: '外部协作', avatar: '🎬' },
+        { id: 'u8', name: '成员8', role: '合作方', avatar: '📹' },
+      ],
+      projects: [
+        { id: 'p1', name: '视频项目A', color: '#E8929F', description: '短视频 / 内容创作主线', type: 'video' },
+        { id: 'p2', name: '视频项目B', color: '#7EC4A8', description: '孵化 / 合作账号内容', type: 'video' },
+        { id: 'p3', name: '图书项目', color: '#E5C088', description: '书籍撰写项目', type: 'book' },
+      ],
+      episodes: [],
+      tasks: [],
+      currentUser: 'u1',
+      cascadeHistory: [],
+    };
+
+    // 生成种子数据
+    this.seedEpisodes();
+    this.save();
+  },
+
+  seedEpisodes() {
+    // 一个演示剧集：从今天开始排期，展示工作流模板效果（可在页面中删除）
+    this.createSeedEpisode('p1', '示例剧集（可删除）', Utils.formatDate(new Date()), 'progress');
+  },
+
+  createSeedEpisode(projectId, name, startDateStr, progressStatus) {
+    const workflow = this.getWorkflow(projectId);
+    const episode = this.createEpisodeShell(projectId, name, startDateStr, workflow);
+
+    // 根据 progressStatus 给每个 step 设定初始状态
+    workflow.forEach((tmpl, idx) => {
+      let status = 'todo';
+      if (progressStatus === 'done') status = 'done';
+      else if (progressStatus === 'progress') {
+        const doneCutoff = Math.floor(workflow.length * 0.6);
+        if (idx < doneCutoff) status = 'done';
+        else if (idx === doneCutoff) status = 'progress';
+      }
+      // 创建任务并按 dayOffset 计算日期
+      const baseDate = Utils.parseDate(startDateStr);
+      const taskStart = Utils.addDays(baseDate, (tmpl.dayOffset || 1) - 1);
+      this.data.tasks.push({
+        id: Utils.uid(),
+        episodeId: episode.id,
+        projectId,
+        step: tmpl.step,
+        name: tmpl.name,
+        assigneeId: tmpl.assigneeId,
+        startDate: Utils.formatDate(taskStart),
+        endDate: Utils.formatDate(taskStart),
+        timeOfDay: tmpl.timeOfDay || 'morning',
+        duration: tmpl.timeOfDay || 'morning',
+        status,
+        isParallel: !!tmpl.isParallel,
+        dependsOn: [...(tmpl.dependsOn || [])],
+      });
+    });
+
+    this.updateEpisodeProgress(episode.id);
+  },
+
+  seedBookChapter(name, startDateStr, endDateStr, status) {
+    const episode = {
+      id: Utils.uid(),
+      projectId: 'p3',
+      name,
+      progress: status === 'done' ? 100 : status === 'progress' ? 50 : 0,
+      status: status === 'done' ? 'done' : status === 'progress' ? 'in_progress' : 'planning',
+      createdAt: new Date().toISOString(),
+    };
+    this.data.episodes.push(episode);
+
+    const start = Utils.parseDate(startDateStr);
+    const end = Utils.parseDate(endDateStr);
+    const totalDays = Utils.diffDays(endDateStr, startDateStr);
+    const editDays = Math.min(10, Math.floor(totalDays * 0.6));
+    const editStart = Utils.addDays(end, -editDays);
+    const draftEnd = Utils.addDays(editStart, -1);
+
+    // 任务1：初稿撰写
+    this.data.tasks.push({
+      id: Utils.uid(),
+      episodeId: episode.id,
+      projectId: 'p3',
+      step: 1,
+      name: '初稿撰写',
+      assigneeId: 'u1',
+      startDate: startDateStr,
+      endDate: Utils.formatDate(draftEnd),
+      timeOfDay: 'all-day',
+      duration: 'all-day',
+      status: 'done',
+      isParallel: false,
+      dependsOn: [],
+    });
+
+    // 任务2：根据编辑意见修改
+    this.data.tasks.push({
+      id: Utils.uid(),
+      episodeId: episode.id,
+      projectId: 'p3',
+      step: 2,
+      name: '根据编辑意见修改',
+      assigneeId: 'u1',
+      startDate: Utils.formatDate(editStart),
+      endDate: endDateStr,
+      timeOfDay: 'all-day',
+      duration: 'all-day',
+      status: status === 'done' ? 'done' : status === 'progress' ? 'progress' : 'todo',
+      isParallel: false,
+      dependsOn: [1],
+    });
+
+    // 任务3：提交终稿（未完成的章节才有）
+    if (status !== 'done') {
+      this.data.tasks.push({
+        id: Utils.uid(),
+        episodeId: episode.id,
+        projectId: 'p3',
+        step: 3,
+        name: '提交终稿',
+        assigneeId: 'u1',
+        startDate: Utils.formatDate(Utils.addDays(end, 1)),
+        endDate: Utils.formatDate(Utils.addDays(end, 1)),
+        timeOfDay: 'morning',
+        duration: 'morning',
+        status: 'todo',
+        isParallel: false,
+        dependsOn: [2],
+      });
+    }
+  },
+};
+
+/* ===== 级联变更检测 ===== */
+const Cascade = {
+  /**
+   * 检测任务时间变更引发的级联影响
+   * @param {Object} task - 被修改的任务
+   * @param {string} newStart - 新开始日期
+   * @param {string} newEnd - 新结束日期
+   * @returns {Object} { changes: [...], conflicts: [...] }
+   */
+  detectChanges(task, newStart, newEnd) {
+    const allTasks = Store.getTasks();
+    const changes = [];
+    const visited = new Set();
+
+    // 计算偏移量
+    const oldStart = Utils.parseDate(task.startDate);
+    const newStartDate = Utils.parseDate(newStart);
+    const delta = Math.round((newStartDate - oldStart) / (1000 * 60 * 60 * 24));
+
+    if (delta === 0 && newEnd === task.endDate) {
+      return { changes: [], conflicts: [] };
+    }
+
+    // 递归查找依赖任务
+    const findDependentTasks = (currentTask, currentDelta) => {
+      if (visited.has(currentTask.id)) return;
+      visited.add(currentTask.id);
+
+      // 找出直接依赖当前任务的后续任务
+      const dependents = allTasks.filter(t =>
+        t.episodeId === currentTask.episodeId &&
+        t.id !== currentTask.id &&
+        (
+          // 显式依赖
+          t.dependsOn.includes(currentTask.step) ||
+          // 隐式依赖：同剧集后续步骤且非并行
+          (t.step > currentTask.step && !t.isParallel && !currentTask.isParallel)
+        )
+      );
+
+      for (const depTask of dependents) {
+        if (visited.has(depTask.id)) continue;
+
+        const oldDepStart = depTask.startDate;
+        const oldDepEnd = depTask.endDate;
+        const newDepStart = Utils.formatDate(Utils.addDays(Utils.parseDate(oldDepStart), currentDelta));
+        const newDepEnd = Utils.formatDate(Utils.addDays(Utils.parseDate(oldDepEnd), currentDelta));
+
+        changes.push({
+          taskId: depTask.id,
+          taskName: depTask.name,
+          episodeId: depTask.episodeId,
+          projectId: depTask.projectId,
+          oldStart: oldDepStart,
+          newStart: newDepStart,
+          oldEnd: oldDepEnd,
+          newEnd: newDepEnd,
+          delta: currentDelta,
+        });
+
+        // 递归检测更深层依赖
+        findDependentTasks(depTask, currentDelta);
+      }
+    };
+
+    findDependentTasks(task, delta);
+
+    // 检测跨项目冲突
+    const conflicts = this.detectCrossProjectConflicts(task, newStart, newEnd, changes);
+
+    return { changes, conflicts };
+  },
+
+  // 检测跨项目冲突
+  detectCrossProjectConflicts(task, newStart, newEnd, changes) {
+    const conflicts = [];
+    const allTasks = Store.getTasks();
+    const assigneeId = task.assigneeId;
+
+    // 收集所有受影响任务的新日期（包括被修改的任务本身）
+    const affectedTasks = [
+      { taskId: task.id, taskName: task.name, newStart, newEnd, projectId: task.projectId, assigneeId },
+      ...changes.map(c => ({
+        taskId: c.taskId,
+        taskName: c.taskName,
+        newStart: c.newStart,
+        newEnd: c.newEnd,
+        projectId: c.projectId,
+        assigneeId: Store.getTask(c.taskId)?.assigneeId,
+      })),
+    ];
+
+    // 检查每个受影响任务是否与其他项目的任务冲突
+    for (const affected of affectedTasks) {
+      const overlapIds = new Set(Store.getTaskAssigneeIds({ assigneeId: affected.assigneeId }));
+      // 构造时段感知的伪任务对象（时段沿用原任务）
+      const srcTask = allTasks.find(t => t.id === affected.taskId) || task;
+      const pseudo = {
+        startDate: affected.newStart,
+        endDate: affected.newEnd,
+        timeOfDay: srcTask?.timeOfDay,
+        duration: srcTask?.duration,
+      };
+      const overlapping = allTasks.filter(t =>
+        t.id !== affected.taskId &&
+        t.projectId !== affected.projectId &&
+        Store.getTaskAssigneeIds(t).some(id => overlapIds.has(id)) &&
+        Utils.tasksTimeConflict(pseudo, t)
+      );
+
+      for (const other of overlapping) {
+        conflicts.push({
+          task1: affected.taskName,
+          task2: other.name,
+          assignee: Store.getUser(affected.assigneeId)?.name || '',
+          date: affected.newStart,
+        });
+      }
+    }
+
+    return conflicts;
+  },
+
+  // 应用级联变更
+  applyChanges(changes) {
+    for (const change of changes) {
+      Store.updateTask(change.taskId, {
+        startDate: change.newStart,
+        endDate: change.newEnd,
+      });
+    }
+    // 记录到历史
+    Store.data.cascadeHistory.push({
+      id: Utils.uid(),
+      changes: [...changes],
+      createdAt: new Date().toISOString(),
+      status: 'confirmed',
+    });
+    Store.save();
+  },
+};
+
+/* ===== 冲突检测系统 ===== */
+const Conflict = {
+  // 检测所有冲突
+  detectAll() {
+    const tasks = Store.getTasks().filter(t => t.status !== 'done');
+    const conflicts = [];
+
+    for (let i = 0; i < tasks.length; i++) {
+      for (let j = i + 1; j < tasks.length; j++) {
+        const t1 = tasks[i];
+        const t2 = tasks[j];
+        // 同负责人 + 时间重叠 = 冲突（兼容多选：取交集）
+        const ids1 = new Set(Store.getTaskAssigneeIds(t1));
+        const ids2 = new Set(Store.getTaskAssigneeIds(t2));
+        const common = [...ids1].some(id => ids2.has(id));
+        if (common && Utils.tasksTimeConflict(t1, t2)) {
+          conflicts.push({
+            task1: t1,
+            task2: t2,
+            assignee: Store.getUser(t1.assigneeId),
+            type: t1.projectId !== t2.projectId ? 'cross_project' : 'time',
+          });
+        }
+      }
+    }
+
+    return conflicts;
+  },
+
+  // 检测单个任务的冲突
+  getConflictsForTask(taskId) {
+    const task = Store.getTask(taskId);
+    if (!task) return [];
+    const allTasks = Store.getTasks().filter(t => t.id !== taskId && t.status !== 'done');
+    const taskAssigneeIds = Store.getTaskAssigneeIds(task);
+    return allTasks
+      .filter(t => Store.getTaskAssigneeIds(t).some(id => taskAssigneeIds.includes(id)) && Utils.tasksTimeConflict(task, t))
+      .map(t => ({ task1: task, task2: t, assignee: Store.getUser(task.assigneeId) }));
+  },
+
+  // 获取冲突任务ID集合
+  getConflictTaskIds() {
+    const conflicts = this.detectAll();
+    const ids = new Set();
+    conflicts.forEach(c => { ids.add(c.task1.id); ids.add(c.task2.id); });
+    return ids;
+  },
+};
+
+/* ===== 视图渲染层 ===== */
+const Views = {
+  currentView: 'schedule',  // schedule | gantt | analysis
+  currentTab: 'p1',         // p1 | p2 | p3 | schedule_u1 | schedule_u2
+  calendarDate: new Date(),
+  statusFilter: 'all',
+  // 数据分析页：时间维度
+  analysisRange: 'week',    // day | week | month | year
+  analysisAnchor: new Date(), // 锚定日期（用于计算区间）
+
+  render() {
+    try {
+      this.renderSidebar();
+      this.renderTabBar();
+      this.renderContent();
+      this.renderConflictBadge();
+      this.syncNavActive();
+    } catch (err) {
+      console.error('Render error:', err);
+      const container = document.getElementById('viewContainer');
+      if (container) container.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⚠️</div><div class="empty-state-text">页面渲染失败：${err.message}</div></div>`;
+    }
+  },
+
+  // 同步侧边栏顶部 nav 的 active class
+  syncNavActive() {
+    document.querySelectorAll('.nav-item').forEach(n => {
+      n.classList.toggle('active', n.dataset.view === this.currentView);
+    });
+    document.body.classList.toggle('view-mode-extra', this.currentView !== 'schedule');
+  },
+
+  // 渲染侧边栏
+  renderSidebar() {
+    // 用户选择器
+    const select = document.getElementById('currentUserSelect');
+    select.innerHTML = '';
+    Store.getUsers().forEach(u => {
+      const opt = Utils.el('option', { value: u.id, textContent: `${u.avatar} ${u.name} (${u.role})` });
+      if (u.id === Store.data.currentUser) opt.selected = true;
+      select.appendChild(opt);
+    });
+
+    // 工作任务：仅业务项目
+    const filters = document.getElementById('projectFilters');
+    filters.innerHTML = '';
+    Store.getProjects().forEach(p => {
+      const item = Utils.el('div', {
+        className: 'project-filter-item' + (this.currentTab === p.id ? ' active' : ''),
+        onclick: () => { this.currentView = 'schedule'; this.currentTab = p.id; this.render(); },
+      }, [
+        Utils.el('span', { className: 'project-color-dot', style: { background: p.color } }),
+        Utils.el('span', { textContent: p.name }),
+      ]);
+      filters.appendChild(item);
+    });
+
+    // 个人日程（按成员生成）
+    const calendars = document.getElementById('calendarFilters');
+    calendars.innerHTML = '';
+    const calendarEntries = [
+      { id: 'schedule_u1', name: '我的日程', color: '#88B4D4', icon: '🌸' },
+      { id: 'schedule_u2', name: '成员2日程', color: '#A998C9', icon: '🦋' },
+    ];
+    calendarEntries.forEach(c => {
+      const item = Utils.el('div', {
+        className: 'project-filter-item' + (this.currentTab === c.id ? ' active' : ''),
+        onclick: () => { this.currentView = 'schedule'; this.currentTab = c.id; this.render(); },
+      }, [
+        Utils.el('span', { className: 'project-color-dot', style: { background: c.color } }),
+        Utils.el('span', { textContent: `${c.icon} ${c.name}` }),
+      ]);
+      calendars.appendChild(item);
+    });
+  },
+
+  // 渲染标签栏
+  renderTabBar() {
+    const tabBar = document.getElementById('tabBar');
+    tabBar.innerHTML = '';
+
+    const tabs = [
+      ...Store.getProjects().map(p => ({ id: p.id, name: p.name, color: p.color, type: 'project' })),
+      { id: 'schedule_u1', name: '我的日程', color: '#88B4D4', type: 'calendar' },
+      { id: 'schedule_u2', name: '成员2日程', color: '#A998C9', type: 'calendar' },
+    ];
+
+    // 流水线总览/数据分析/每周复盘 不显示标签栏
+    const showTabs = ['schedule'].includes(this.currentView);
+
+    if (!showTabs) {
+      tabBar.style.display = 'none';
+      document.getElementById('addEpisodeBtn').style.display = this.currentView === 'schedule' ? '' : 'none';
+      return;
+    }
+
+    tabBar.style.display = 'flex';
+    document.getElementById('addEpisodeBtn').style.display = '';
+
+    tabs.forEach(tab => {
+      const el = Utils.el('div', {
+        className: 'tab' + (this.currentTab === tab.id ? ' active' : ''),
+        onclick: () => { this.currentTab = tab.id; this.render(); },
+      }, [
+        Utils.el('span', { className: 'tab-dot', style: { background: tab.color } }),
+        Utils.el('span', { textContent: tab.name }),
+      ]);
+      tabBar.appendChild(el);
+    });
+  },
+
+  // 渲染主内容
+  renderContent() {
+    const container = document.getElementById('viewContainer');
+    container.innerHTML = '';
+
+    if (this.currentView === 'schedule') {
+      if (this.currentTab.startsWith('schedule_')) {
+        const userId = this.currentTab.split('_')[1];
+        container.appendChild(this.renderCalendarView(userId));
+      } else {
+        container.appendChild(this.renderProjectView(this.currentTab));
+      }
+    } else if (this.currentView === 'gantt') {
+      container.appendChild(this.renderGanttView());
+    } else if (this.currentView === 'analysis') {
+      container.appendChild(this.renderAnalysisView());
+    }
+  },
+
+  // 渲染冲突徽章
+  renderConflictBadge() {
+    const badge = document.getElementById('conflictBadge');
+    const conflicts = Conflict.detectAll();
+    if (conflicts.length > 0) {
+      badge.textContent = conflicts.length;
+      badge.style.display = '';
+    } else {
+      badge.style.display = 'none';
+    }
+  },
+
+  /* ---- 项目视图 ---- */
+  renderProjectView(projectId) {
+    const project = Store.getProject(projectId);
+    const episodes = Store.getEpisodes(projectId);
+    const conflictIds = Conflict.getConflictTaskIds();
+    const wrapper = Utils.el('div', { className: 'project-view' });
+
+    // 冲突面板
+    const conflicts = Conflict.detectAll().filter(c =>
+      c.task1.projectId === projectId || c.task2.projectId === projectId
+    );
+    if (conflicts.length > 0) {
+      wrapper.appendChild(this.renderConflictPanel(conflicts));
+    }
+
+    // 工作项默认负责人（按工作流聚合，先于 filter-bar 出现）
+    wrapper.appendChild(this.renderDefaultAssigneePanel(project));
+
+    // 筛选栏
+    const filterBar = Utils.el('div', { className: 'filter-bar' });
+    ['all', 'todo', 'done'].forEach(status => {
+      const labels = { all: '📋 全部', todo: '⏳ 待办', done: '✅ 已完成' };
+      const chip = Utils.el('div', {
+        className: 'filter-chip' + (this.statusFilter === status ? ' active' : ''),
+        textContent: labels[status],
+        onclick: () => { this.statusFilter = status; this.render(); },
+      });
+      filterBar.appendChild(chip);
+    });
+    wrapper.appendChild(filterBar);
+
+    // 剧集列表（区分激活 / 已完成两组）
+    // 「待办」「进行中」筛选时，隐藏整个已完成的剧集；
+    // 「全部」「已完成」筛选时，可看到已完成的剧集。
+    const showCompletedInList = ['all', 'done'].includes(this.statusFilter);
+    const baseEpisodes = showCompletedInList
+      ? episodes
+      : episodes.filter(ep => ep.status !== 'done');
+
+    const activeEpisodes = baseEpisodes.filter(ep => ep.status !== 'done');
+    const completedEpisodes = baseEpisodes.filter(ep => ep.status === 'done');
+
+    if (episodes.length === 0) {
+      wrapper.appendChild(Utils.el('div', { className: 'empty-state' }, [
+        Utils.el('div', { className: 'empty-state-icon', textContent: '📋' }),
+        Utils.el('div', { className: 'empty-state-text', textContent: '暂无剧集，点击右上角新建' }),
+      ]));
+      return wrapper;
+    }
+
+    // 没有任何剧集匹配筛选条件
+    if (activeEpisodes.length === 0 && completedEpisodes.length === 0) {
+      wrapper.appendChild(Utils.el('div', { className: 'empty-state' }, [
+        Utils.el('div', { className: 'empty-state-icon', textContent: '🔍' }),
+        Utils.el('div', { className: 'empty-state-text', textContent: '当前筛选条件下暂无剧集' }),
+      ]));
+      return wrapper;
+    }
+
+    // 激活剧集区
+    if (activeEpisodes.length > 0) {
+      const activeSection = Utils.el('div', { className: 'episode-section' }, [
+        Utils.el('div', { className: 'episode-section-header' }, [
+          Utils.el('span', { className: 'episode-section-title', textContent: '🎬 进行中剧集' }),
+          Utils.el('span', { className: 'episode-section-count', textContent: `${activeEpisodes.length} 个` }),
+        ]),
+      ]);
+      const activeList = Utils.el('div', { className: 'episode-list' });
+      activeEpisodes.forEach(ep => {
+        activeList.appendChild(this.renderEpisodeCard(ep, project, conflictIds));
+      });
+      activeSection.appendChild(activeList);
+      wrapper.appendChild(activeSection);
+    }
+
+    // 已完成剧集区（折叠展示）
+    if (completedEpisodes.length > 0) {
+      const completedSection = Utils.el('div', { className: 'episode-section episode-section-completed' });
+      const completedHeader = Utils.el('div', {
+        className: 'episode-section-header episode-section-toggle',
+        onclick: () => {
+          completedSection.classList.toggle('collapsed');
+        },
+      }, [
+        Utils.el('span', { className: 'episode-section-title', textContent: '🏆 已完成剧集（点击展开/收起）' }),
+        Utils.el('span', { className: 'episode-section-count', textContent: `${completedEpisodes.length} 个` }),
+      ]);
+      completedSection.appendChild(completedHeader);
+      const completedList = Utils.el('div', { className: 'episode-list' });
+      completedEpisodes.forEach(ep => {
+        completedList.appendChild(this.renderEpisodeCard(ep, project, conflictIds));
+      });
+      completedSection.appendChild(completedList);
+      wrapper.appendChild(completedSection);
+    }
+
+    return wrapper;
+  },
+
+  renderEpisodeCard(episode, project, conflictIds) {
+    let tasks = Store.getTasks(episode.id);
+    if (this.statusFilter !== 'all') {
+      tasks = tasks.filter(t => t.status === this.statusFilter);
+    }
+    // 工作项顺序固定：按步骤号排序（不按时间），剧集的工作项顺序不可变
+    tasks.sort((a, b) => (a.step || 0) - (b.step || 0));
+
+    const card = Utils.el('div', {
+      className: 'episode-card' + (episode.status === 'done' ? ' is-completed' : ''),
+    });
+
+    // 卡片头部
+    const header = Utils.el('div', { className: 'episode-header' });
+    const nameSpan = Utils.el('span', {
+      className: 'episode-name editable',
+      textContent: episode.name,
+      title: '点击修改剧集名称',
+    });
+    nameSpan.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      // 已处于编辑态则不再进入
+      if (nameSpan.querySelector('input')) return;
+
+      const input = Utils.el('input', {
+        type: 'text', value: episode.name,
+        className: 'inline-name-input',
+        maxlength: 40,
+      });
+      nameSpan.innerHTML = '';
+      nameSpan.appendChild(input);
+      input.focus();
+      input.select();
+
+      let saved = false;
+      const save = () => {
+        if (saved) return;
+        if (!nameSpan.isConnected) { saved = true; return; }
+        const v = input.value.trim();
+        saved = true;
+        if (v && v !== episode.name) {
+          Store.updateEpisodeName(episode.id, v);
+          CloudSync.pushNow();
+          Utils.showToast(`剧集名称已更新为「${v}」`, 'success');
+        }
+        App.render();
+      };
+      input.addEventListener('blur', () => setTimeout(save, 150));
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); save(); }
+        else if (ev.key === 'Escape') { ev.preventDefault(); saved = true; App.render(); }
+      });
+    });
+    const titleArea = Utils.el('div', { className: 'episode-title-area' }, [
+      Utils.el('div', { className: 'episode-color-bar', style: { background: project.color } }),
+      nameSpan,
+    ]);
+
+    const statusLabels = { done: '✓ 已完成', in_progress: '◐ 进行中', planning: '○ 计划中' };
+    const statusClass = episode.status === 'done' ? 'status-done' : episode.status === 'in_progress' ? 'status-progress' : 'status-planning';
+
+    const meta = Utils.el('div', { className: 'episode-meta' }, [
+      Utils.el('span', { className: `status-tag ${statusClass}`, textContent: statusLabels[episode.status] || episode.status }),
+      Utils.el('div', { className: 'progress-wrapper' }, [
+        Utils.el('div', { className: 'progress-bar' }, [
+          Utils.el('div', { className: 'progress-fill', style: { width: episode.progress + '%', background: project.color } }),
+        ]),
+        Utils.el('span', { className: 'progress-text', textContent: episode.progress + '%' }),
+      ]),
+    ]);
+
+    const actions = Utils.el('div', { className: 'episode-actions' }, [
+      Utils.el('button', {
+        className: 'btn btn-ghost btn-sm',
+        textContent: '添加任务',
+        onclick: () => Modals.showTaskEditor(null, episode.id, episode.projectId),
+      }),
+    ]);
+
+    // 已完成剧集显示"已完成"徽章 + 取消完成按钮；否则显示 ✅ 完成按钮
+    if (episode.status === 'done') {
+      actions.insertBefore(Utils.el('span', {
+        className: 'badge-completed',
+        textContent: '✅ 已完成',
+      }), actions.firstChild);
+      actions.appendChild(Utils.el('button', {
+        className: 'btn btn-ghost btn-sm btn-restore',
+        textContent: '撤销',
+        title: '撤销完成状态，重新激活此剧集',
+        onclick: () => {
+          Store.uncompleteEpisode(episode.id);
+          Utils.showToast('已撤销完成，可继续编辑', 'success');
+          this.render();
+        },
+      }));
+    } else {
+      actions.appendChild(Utils.el('button', {
+        className: 'btn btn-ghost btn-sm btn-icon btn-complete',
+        textContent: '✅',
+        title: '标记为已完成',
+        onclick: () => {
+          Modals.confirm({
+            title: '完成剧集',
+            message: `确认将「${episode.name}」标记为已完成？该操作会自动将所有未完成任务标记为完成。`,
+            confirmText: '标记完成',
+            danger: false,
+            onConfirm: () => {
+              Store.completeEpisode(episode.id);
+              Utils.showToast(`「${episode.name}」已完成 🎉`, 'success');
+              this.render();
+            },
+          });
+        },
+      }));
+    }
+
+    actions.appendChild(Utils.el('button', {
+      className: 'btn btn-ghost btn-sm btn-icon btn-delete-episode',
+      textContent: '🗑',
+      title: '删除剧集',
+      onclick: () => {
+        Modals.confirm({
+          title: '删除剧集',
+          message: `确认删除「${episode.name}」及其所有任务？此操作不可恢复。`,
+          confirmText: '删除',
+          danger: true,
+          onConfirm: () => {
+            Store.deleteEpisode(episode.id);
+            Utils.showToast('已删除剧集', 'success');
+            this.render();
+          },
+        });
+      },
+    }));
+
+    header.appendChild(titleArea);
+    header.appendChild(meta);
+    header.appendChild(actions);
+    card.appendChild(header);
+
+    // 任务表格
+    if (tasks.length > 0) {
+      const tableWrap = Utils.el('div', { className: 'task-table-wrapper' });
+      const table = Utils.el('table', { className: 'task-table' });
+
+      // 表头
+      const thead = Utils.el('thead', {}, [
+        Utils.el('tr', {}, [
+          Utils.el('th', { textContent: '步骤', title: '按工作流步骤编号' }),
+          Utils.el('th', { textContent: '工作项' }),
+          Utils.el('th', { textContent: '负责人' }),
+          Utils.el('th', { textContent: '时间 ↑', title: '列表已按时间升序排序' }),
+          Utils.el('th', { textContent: '工期' }),
+          Utils.el('th', { textContent: '状态', style: { textAlign: 'center' } }),
+          Utils.el('th', { textContent: '操作' }),
+        ]),
+      ]);
+      table.appendChild(thead);
+
+      // 表体
+      const tbody = Utils.el('tbody', {});
+      tasks.forEach(task => {
+        const hasConflict = conflictIds.has(task.id);
+        const row = Utils.el('tr', { className: hasConflict ? 'task-row-conflict' : '' });
+
+        // 步骤
+        const stepClass = task.status === 'done' ? 'done' : task.status === 'progress' ? 'progress' : '';
+        row.appendChild(Utils.el('td', {}, [
+          Utils.el('span', { className: `task-step ${stepClass}`, textContent: task.step }),
+        ]));
+
+        // 工作项名称
+        const nameCell = Utils.el('td', { className: 'task-name-cell' });
+        nameCell.appendChild(Utils.el('span', { textContent: task.name }));
+        if (hasConflict) {
+          nameCell.appendChild(Utils.el('span', { className: 'conflict-indicator', textContent: ' ⚠冲突' }));
+        }
+        row.appendChild(nameCell);
+
+        // 负责人（点击多选/取消）
+        const assigneeIds = Store.getTaskAssigneeIds(task);
+        const assignees = assigneeIds.map(id => Store.getUser(id)).filter(Boolean);
+        const assigneeCell = Utils.el('td', {});
+        const chipWrap = Utils.el('div', { className: 'assignee-chips' });
+
+        if (assignees.length === 0) {
+          chipWrap.appendChild(Utils.el('span', {
+            className: 'assignee-chip clickable empty',
+            title: '点击分配负责人',
+            textContent: '👤 未分配',
+          }));
+        } else {
+          // 第 1 个完整展示，其余叠加显示（节省横向空间）
+          const first = assignees[0];
+          chipWrap.appendChild(Utils.el('span', {
+            className: 'assignee-chip clickable',
+            title: '点击管理负责人（可多选）',
+            textContent: `${first.avatar || '👤'} ${first.name}`,
+          }));
+          if (assignees.length > 1) {
+            chipWrap.appendChild(Utils.el('span', {
+              className: 'assignee-chip-more',
+              title: `共 ${assignees.length} 人：${assignees.map(a => a.name).join('、')}`,
+              textContent: `+${assignees.length - 1}`,
+            }));
+          }
+        }
+        chipWrap.addEventListener('click', (e) => {
+          e.stopPropagation();
+          Modals.pickAssignee({
+            title: `管理负责人 · ${task.name}`,
+            currentAssigneeIds: assigneeIds,
+            onPick: (newIds) => {
+              // 兼容老数据：保留 assigneeId 为第一个，作为「主负责人」
+              const update = { assigneeIds: newIds };
+              if (newIds.length) update.assigneeId = newIds[0];
+              Store.updateTask(task.id, update);
+              Utils.showToast(newIds.length
+                ? `已设置 ${newIds.length} 位负责人`
+                : `已清空负责人`, 'success');
+              this.render();
+            },
+          });
+        });
+        assigneeCell.appendChild(chipWrap);
+        row.appendChild(assigneeCell);
+
+        // 时间（点击直接修改，无需进编辑页）
+        const dateCell = Utils.el('td', {});
+        const dateText = task.startDate === task.endDate
+          ? Utils.formatDateCN(task.startDate)
+          : `${Utils.formatDateCN(task.startDate)} ~ ${Utils.formatDateCN(task.endDate)}`;
+        const dateSpan = Utils.el('span', {
+          className: 'task-date editable' + (hasConflict ? ' has-conflict' : ''),
+          textContent: dateText,
+          title: '点击修改日期',
+        });
+        dateSpan.addEventListener('click', (e) => {
+          e.stopPropagation();
+          // 替换为快捷按钮 + 日期 input（单日优先，区间单独入口）
+          const fmt = (d) => {
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            return `${y}-${m}-${day}`;
+          };
+          const today = new Date();
+          const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
+          const dayAfter = new Date(today); dayAfter.setDate(today.getDate() + 2);
+
+          const wrapper = Utils.el('div', { className: 'inline-date-wrap' });
+
+          // 防止多次保存（render 后旧 input 引用还在，blur setTimeout 会被旧 wrapper 引用唤醒，
+          // 读到的 value 是 render 之前的值，会把刚保存的「今天」覆盖回旧日期）
+          let saved = false;
+
+          // 已是跨天区间任务 → 默认进入区间模式；否则单日模式
+          let isRange = task.startDate !== task.endDate;
+
+          const save = () => {
+            if (saved) return;
+            if (!wrapper.isConnected) { saved = true; return; }
+            const startInput = wrapper.querySelector('.inline-date-input[data-role="start"]');
+            const singleInput = wrapper.querySelector('.inline-date-input[data-role="single"]');
+            if (isRange && startInput) {
+              const ns = startInput.value || task.startDate;
+              const endInput = wrapper.querySelector('.inline-date-input[data-role="end"]');
+              const ne = endInput?.value || task.endDate;
+              if (ns > ne) { Utils.showToast('结束日期不能早于开始日期', 'warning'); startInput.focus(); return; }
+              saved = true;
+              Store.updateTaskAndCascade(task.id, { startDate: ns, endDate: ne });
+              CloudSync.pushNow();
+              Utils.showToast(`日期已更新为 ${Utils.formatDateCN(ns)}${ns !== ne ? ' ~ ' + Utils.formatDateCN(ne) : ''}`, 'success');
+              this.render();
+            } else if (singleInput) {
+              const ns = singleInput.value || task.startDate;
+              saved = true;
+              Store.updateTaskAndCascade(task.id, { startDate: ns, endDate: ns });
+              CloudSync.pushNow();
+              Utils.showToast(`日期已更新为 ${Utils.formatDateCN(ns)}`, 'success');
+              this.render();
+            }
+          };
+
+          const buildEditor = () => {
+            wrapper.innerHTML = '';
+            if (!isRange) {
+              // ===== 单日模式：快捷按钮 + 单个日期 input + 「区间」入口 =====
+              const quickBtns = Utils.el('div', { className: 'inline-date-shortcuts' }, [
+                Utils.el('button', {
+                  className: 'date-shortcut-btn', type: 'button',
+                  textContent: '今天',
+                  title: '设为今天的日期',
+                }),
+                Utils.el('button', {
+                  className: 'date-shortcut-btn', type: 'button',
+                  textContent: '明天',
+                  title: '设为明天的日期',
+                }),
+                Utils.el('button', {
+                  className: 'date-shortcut-btn', type: 'button',
+                  textContent: '后天',
+                  title: '设为后天的日期',
+                }),
+                Utils.el('button', {
+                  className: 'date-shortcut-btn range-toggle-btn', type: 'button',
+                  textContent: '📅 区间…',
+                  title: '切换为跨天区间设置',
+                }),
+              ]);
+              // 快捷按钮点击：直接保存为单日任务
+              const btns = quickBtns.querySelectorAll('.date-shortcut-btn');
+              [0, 1, 2].forEach(idx => {
+                const btn = btns[idx];
+                const target = [today, tomorrow, dayAfter][idx];
+                const iso = fmt(target);
+                const label = ['今天', '明天', '后天'][idx];
+                btn.addEventListener('mousedown', (ev) => ev.preventDefault());
+                btn.addEventListener('click', (ev) => {
+                  ev.stopPropagation();
+                  saved = true;
+                  Store.updateTaskAndCascade(task.id, { startDate: iso, endDate: iso });
+                  CloudSync.pushNow();
+                  Utils.showToast(`日期已设为${label}（${Utils.formatDateCN(iso)}）`, 'success');
+                  this.render();
+                });
+              });
+              // 区间切换按钮
+              const rangeBtn = btns[3];
+              rangeBtn.addEventListener('mousedown', (ev) => ev.preventDefault());
+              rangeBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                isRange = true;
+                buildEditor();
+              });
+
+              const singleInput = Utils.el('input', {
+                type: 'date', value: task.startDate,
+                className: 'inline-date-input',
+                'data-role': 'single',
+              });
+              singleInput.addEventListener('change', save);
+              singleInput.addEventListener('blur', () => {
+                setTimeout(() => {
+                  if (!wrapper.contains(document.activeElement)) save();
+                }, 200);
+              });
+
+              wrapper.appendChild(quickBtns);
+              wrapper.appendChild(singleInput);
+              singleInput.focus();
+            } else {
+              // ===== 区间模式：起止两个日期 input + 「返回单日」按钮 =====
+              const startInput = Utils.el('input', {
+                type: 'date', value: task.startDate,
+                className: 'inline-date-input',
+                'data-role': 'start',
+              });
+              const endInput = Utils.el('input', {
+                type: 'date', value: task.endDate,
+                className: 'inline-date-input',
+                'data-role': 'end',
+              });
+              const singleToggle = Utils.el('button', {
+                className: 'date-shortcut-btn range-toggle-btn', type: 'button',
+                textContent: '📅 单日…',
+                title: '切换为单日设置',
+              });
+              singleToggle.addEventListener('mousedown', (ev) => ev.preventDefault());
+              singleToggle.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                isRange = false;
+                buildEditor();
+              });
+
+              const quickBtns = Utils.el('div', { className: 'inline-date-shortcuts' }, [singleToggle]);
+              wrapper.appendChild(quickBtns);
+              wrapper.appendChild(Utils.el('div', { className: 'inline-date-inputs' }, [
+                startInput,
+                Utils.el('span', { textContent: '~', style: { margin: '0 2px', color: 'var(--text-tertiary)' } }),
+                endInput,
+              ]));
+              startInput.addEventListener('change', save);
+              endInput.addEventListener('change', save);
+              [startInput, endInput].forEach(inp => {
+                inp.addEventListener('blur', (ev) => {
+                  setTimeout(() => {
+                    if (!wrapper.contains(document.activeElement)) save();
+                  }, 200);
+                });
+              });
+              startInput.focus();
+            }
+          };
+          buildEditor();
+
+          dateCell.innerHTML = '';
+          dateCell.appendChild(wrapper);
+        });
+        dateCell.appendChild(dateSpan);
+        row.appendChild(dateCell);
+
+        // 时段（点击循环切换：上午→下午→晚上→全天→上午）
+        const todMeta = getTimeOfDayMeta(task.timeOfDay || task.duration || 'morning');
+        const durSpan = Utils.el('span', {
+          className: `task-duration-tag ${todMeta.value} editable`,
+          textContent: `${todMeta.icon} ${todMeta.label}`,
+          title: '点击切换时段',
+        });
+        durSpan.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const curVal = task.timeOfDay || task.duration || 'morning';
+          const curIdx = TIME_OF_DAY_OPTIONS.findIndex(o => o.value === curVal);
+          const next = TIME_OF_DAY_OPTIONS[(curIdx + 1) % TIME_OF_DAY_OPTIONS.length];
+          Store.updateTask(task.id, { timeOfDay: next.value, duration: next.value });
+          CloudSync.pushNow();
+          Utils.showToast(`时段改为 ${next.label}`, 'success');
+          this.render();
+        });
+        row.appendChild(Utils.el('td', {}, [durSpan]));
+
+        // 状态切换
+        const statusMap = {
+          done: { label: '✓ 完成', class: 'status-done' },
+          progress: { label: '◐ 进行中', class: 'status-progress' },
+          todo: { label: '○ 待办', class: 'status-todo' },
+        };
+        const st = statusMap[task.status] || statusMap.todo;
+        row.appendChild(Utils.el('td', { className: 'task-status-cell' }, [
+          Utils.el('span', {
+            className: `status-tag ${st.class}`,
+            textContent: st.label,
+            style: { cursor: 'pointer' },
+            onclick: () => {
+              const next = task.status === 'todo' ? 'progress' : task.status === 'progress' ? 'done' : 'todo';
+              Store.updateTask(task.id, { status: next });
+              this.render();
+            },
+            title: '点击切换状态',
+          }),
+        ]));
+
+        // 操作
+        row.appendChild(Utils.el('td', {}, [
+          Utils.el('button', {
+            className: 'task-action-btn',
+            textContent: '编辑',
+            onclick: () => Modals.showTaskEditor(task, episode.id, episode.projectId),
+          }),
+          Utils.el('button', {
+            className: 'task-action-btn',
+            textContent: '删除',
+            onclick: () => {
+              Modals.confirm({
+                title: '删除任务',
+                message: `确认删除任务「${task.name}」？此操作不可恢复。`,
+                confirmText: '删除',
+                danger: true,
+                onConfirm: () => {
+                  Store.deleteTask(task.id);
+                  Utils.showToast('已删除任务', 'success');
+                  this.render();
+                },
+              });
+            },
+          }),
+        ]));
+
+        tbody.appendChild(row);
+      });
+      table.appendChild(tbody);
+      tableWrap.appendChild(table);
+      card.appendChild(tableWrap);
+    } else {
+      card.appendChild(Utils.el('div', { className: 'empty-state', style: { padding: '30px' } }, [
+        Utils.el('div', { className: 'empty-state-text', textContent: '暂无任务' }),
+      ]));
+    }
+
+    return card;
+  },
+
+  // 工作流默认负责人面板（位于冲突面板之下、筛选栏之上）
+  // 按业务线/工作流聚合，每条只展示一份，可一行排多个工作项；点击修改后立即写入工作流默认值
+  renderDefaultAssigneePanel(project) {
+    const workflow = Store.getWorkflow(project.id);
+    const episodes = Store.getEpisodes(project.id);
+    if (!workflow.length) return Utils.el('div');
+    // 该业务线下还没建过剧集时也不显示，避免空荡
+    if (episodes.length === 0) return Utils.el('div');
+
+    const panel = Utils.el('div', { className: 'default-assignee-panel' });
+    panel.appendChild(Utils.el('div', { className: 'default-assignee-title' }, [
+      Utils.el('span', { textContent: '🎬' }),
+      Utils.el('span', { textContent: `${project.name} · 工作项默认负责人` }),
+      Utils.el('span', {
+        className: 'default-assignee-hint',
+        textContent: '· 点击负责人可改，设置后新建剧集自动沿用',
+        style: { fontWeight: '400', fontSize: '11px', color: 'var(--text-tertiary)', marginLeft: '4px' },
+      }),
+    ]));
+
+    const wfDefaults = Store.getWorkflowDefaults(project.id);
+
+    // 用 grid 横向铺开每个 step，让一行能容纳多个工作项
+    const grid = Utils.el('div', { className: 'default-assignee-grid' });
+    workflow.forEach(tmpl => {
+      // 当前默认值：先读工作流级默认值，缺失则回退到模板
+      const stepDefaults = (wfDefaults[tmpl.step] && wfDefaults[tmpl.step].length)
+        ? wfDefaults[tmpl.step]
+        : [tmpl.assigneeId];
+
+      const card = Utils.el('div', { className: 'default-assignee-card', title: `步骤 ${tmpl.step} · ${tmpl.name}` });
+      card.appendChild(Utils.el('div', {
+        className: 'default-assignee-card-label',
+        textContent: `${tmpl.step}. ${tmpl.name}`,
+      }));
+
+      const chipWrap = Utils.el('div', { className: 'default-assignee-card-chips' });
+      const chipsRow = Utils.el('div', {
+        className: 'assignee-chip clickable',
+        title: `点击修改默认负责人（${stepDefaults.length} 人）`,
+      });
+      const firstUser = Store.getUser(stepDefaults[0]);
+      chipsRow.appendChild(Utils.el('span', {
+        textContent: `${firstUser?.avatar || '👤'} ${firstUser?.name || '未分配'}`,
+      }));
+      if (stepDefaults.length > 1) {
+        chipsRow.appendChild(Utils.el('span', {
+          className: 'assignee-chip-more',
+          textContent: `+${stepDefaults.length - 1}`,
+          title: `共 ${stepDefaults.length} 人：${stepDefaults.map(id => Store.getUser(id)?.name || '').join('、')}`,
+        }));
+      }
+      chipsRow.addEventListener('click', (e) => {
+        e.stopPropagation();
+        Modals.pickAssignee({
+          title: `默认负责人 · ${tmpl.name}`,
+          currentAssigneeIds: stepDefaults,
+          onPick: (newIds) => {
+            Store.setWorkflowDefaultAssignee(
+              project.id,
+              tmpl.step,
+              newIds,
+              [tmpl.assigneeId]
+            );
+            Utils.showToast(newIds.length
+              ? `「${tmpl.name}」默认负责人已更新（${newIds.length} 人）`
+              : `「${tmpl.name}」默认负责人已清空`, 'success');
+            this.render();
+          },
+        });
+      });
+      chipWrap.appendChild(chipsRow);
+      card.appendChild(chipWrap);
+      grid.appendChild(card);
+    });
+
+    panel.appendChild(grid);
+    return panel;
+  },
+
+  // 渲染冲突面板
+  renderConflictPanel(conflicts) {
+    const panel = Utils.el('div', { className: 'conflict-panel' });
+    panel.appendChild(Utils.el('div', { className: 'conflict-panel-title' }, [
+      Utils.el('span', { textContent: '⚠' }),
+      Utils.el('span', { textContent: `检测到 ${conflicts.length} 处日程冲突` }),
+    ]));
+
+    const epOfTask = (t) => Store.getEpisode(t.episodeId);
+    const prjOfTask = (t) => Store.getProject(t.projectId);
+
+    const list = Utils.el('div', { className: 'conflict-list' });
+    conflicts.forEach(c => {
+      const ep1 = epOfTask(c.task1);
+      const ep2 = epOfTask(c.task2);
+      const prj1 = prjOfTask(c.task1);
+      const prj2 = prjOfTask(c.task2);
+
+      const item = Utils.el('div', { className: 'conflict-list-item' });
+      // 跳转到冲突对端任务（c.task2）的编辑
+      item.addEventListener('click', () => {
+        Modals.showTaskEditor(c.task2, c.task2.episodeId, c.task2.projectId);
+      });
+
+      // 左侧：自己（c.task1） 所在剧集·任务
+      item.appendChild(Utils.el('span', {
+        className: 'project-color-dot',
+        style: { background: prj1?.color },
+      }));
+      item.appendChild(Utils.el('span', {
+        className: 'conflict-ep-name', textContent: ep1?.name || '未命名剧集',
+        title: `${prj1?.name || ''} · ${ep1?.name || ''}`,
+      }));
+      item.appendChild(Utils.el('span', {
+        className: 'conflict-task-name', textContent: `· ${c.task1.name}`,
+      }));
+
+      item.appendChild(Utils.el('span', {
+        className: 'conflict-icon', textContent: '⟷',
+      }));
+
+      // 右侧：冲突对端（c.task2） 所在剧集·任务·负责人
+      item.appendChild(Utils.el('span', {
+        className: 'project-color-dot',
+        style: { background: prj2?.color },
+      }));
+      item.appendChild(Utils.el('span', {
+        className: 'conflict-ep-name', textContent: ep2?.name || '未命名剧集',
+        title: `${prj2?.name || ''} · ${ep2?.name || ''}`,
+      }));
+      item.appendChild(Utils.el('span', {
+        className: 'conflict-task-name', textContent: `· ${c.task2.name}`,
+      }));
+      item.appendChild(Utils.el('span', {
+        className: 'conflict-assignee', textContent: `· ${c.assignee?.name || ''}`,
+        style: { color: 'var(--text-tertiary)' },
+      }));
+      list.appendChild(item);
+    });
+    panel.appendChild(list);
+    return panel;
+  },
+
+  /* ---- 日历视图 ---- */
+  renderCalendarView(userId) {
+    const user = Store.getUser(userId);
+    const wrapper = Utils.el('div', { className: 'calendar-view' });
+
+    // 日历头部
+    const header = Utils.el('div', { className: 'calendar-header' });
+    const nav = Utils.el('div', { className: 'calendar-nav' });
+    nav.appendChild(Utils.el('button', { textContent: '‹', onclick: () => { this.calendarDate = Utils.addDays(this.calendarDate, -7); this.render(); } }));
+    nav.appendChild(Utils.el('div', { className: 'calendar-title', textContent: this.getWeekTitle() }));
+    nav.appendChild(Utils.el('button', { textContent: '›', onclick: () => { this.calendarDate = Utils.addDays(this.calendarDate, 7); this.render(); } }));
+    nav.appendChild(Utils.el('button', { className: 'btn btn-ghost btn-sm', textContent: '本周', onclick: () => { this.calendarDate = new Date(); this.render(); } }));
+    header.appendChild(nav);
+
+    // 图例
+    const legend = Utils.el('div', { className: 'calendar-legend' });
+    Store.getProjects().forEach(p => {
+      legend.appendChild(Utils.el('div', { className: 'legend-item' }, [
+        Utils.el('span', { className: 'legend-dot', style: { background: p.color } }),
+        Utils.el('span', { textContent: p.name }),
+      ]));
+    });
+    legend.appendChild(Utils.el('div', { className: 'legend-item' }, [
+      Utils.el('span', { textContent: '⚠', style: { color: 'var(--color-conflict)' } }),
+      Utils.el('span', { textContent: '冲突' }),
+    ]));
+    header.appendChild(legend);
+    wrapper.appendChild(header);
+
+    // 日历网格
+    const weekDays = Utils.getWeekDays(this.calendarDate);
+    const dayNames = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    const grid = Utils.el('div', { className: 'calendar-grid' });
+
+    // 日期表头
+    weekDays.forEach((day, i) => {
+      const isToday = Utils.isToday(day);
+      const isWeekend = Utils.isWeekend(day);
+      grid.appendChild(Utils.el('div', { className: 'cal-cell cal-header' + (isToday ? ' today' : '') }, [
+        Utils.el('div', { className: 'cal-header-day', textContent: dayNames[i] }),
+        Utils.el('div', { className: 'cal-header-date', textContent: day.getDate() }),
+      ]));
+    });
+
+    // 获取该用户本周的任务
+    const weekStart = Utils.formatDate(weekDays[0]);
+    const weekEnd = Utils.formatDate(weekDays[6]);
+    const userTasks = Store.getTasks().filter(t =>
+      Store.getTaskAssigneeIds(t).includes(userId) &&
+      Utils.rangesOverlap(t.startDate, t.endDate, weekStart, weekEnd)
+    );
+
+    const conflictIds = Conflict.getConflictTaskIds();
+
+    // 时段定义：上午 / 下午 / 晚上
+    const timeSlots = [
+      { key: 'morning', label: '上午', icon: '🌅', short: '上' },
+      { key: 'afternoon', label: '下午', icon: '☀️', short: '下' },
+      { key: 'evening', label: '晚上', icon: '🌙', short: '晚' },
+    ];
+
+    // 按日期+时段索引任务
+    function tasksByDayAndSlot() {
+      const map = {}; // { 'YYYY-MM-DD': { morning: [], afternoon: [], evening: [] } }
+      weekDays.forEach(d => { map[Utils.formatDate(d)] = { morning: [], afternoon: [], evening: [] }; });
+      userTasks.forEach(t => {
+        const days = Utils.getDateRangeArray(t.startDate, t.endDate);
+        const slot = (t.timeOfDay === 'all-day' || !t.timeOfDay) ? 'morning' : (timeSlots.find(s => s.key === t.timeOfDay)?.key || 'morning');
+        days.forEach(dStr => {
+          if (map[dStr]) map[dStr][slot].push(t);
+        });
+      });
+      return map;
+    }
+    const daySlotMap = tasksByDayAndSlot();
+
+    function buildCalTask(task, conflictIds) {
+      const project = Store.getProject(task.projectId);
+      const hasConflict = conflictIds.has(task.id);
+      const todMeta = getTimeOfDayMeta(task.timeOfDay || 'morning');
+      const epName = Store.getEpisode(task.episodeId)?.name || '';
+      return Utils.el('div', {
+        className: 'cal-task' + (hasConflict ? ' conflict' : '') + (task.timeOfDay === 'all-day' ? ' all-day' : ''),
+        style: {
+          background: project.color + '30',
+          borderLeftColor: project.color,
+        },
+        onclick: () => Modals.showTaskEditor(task, task.episodeId, task.projectId),
+        title: `${epName} · ${task.name}${hasConflict ? '\n⚠ 与其他任务冲突' : ''}`,
+      }, [
+        Utils.el('div', { className: 'cal-task-name', textContent: task.name }),
+        Utils.el('div', { className: 'cal-task-meta', textContent: `${todMeta.icon} ${epName}` }),
+      ].concat(hasConflict ? [Utils.el('span', { className: 'conflict-marker', textContent: '⚠' })] : []));
+    }
+
+    // 每天 3 个时段格的日历（全部展开，外层 view-container 可滚动）
+    weekDays.forEach((day, dayIdx) => {
+      const dayStr = Utils.formatDate(day);
+      const dayCell = Utils.el('div', { className: 'cal-cell cal-cell-slots' });
+      // 时段子容器
+      timeSlots.forEach(slot => {
+        const tasksForSlot = daySlotMap[dayStr][slot.key] || [];
+        const slotCell = Utils.el('div', { className: `cal-slot cal-slot-${slot.key}` });
+        slotCell.appendChild(Utils.el('div', { className: 'cal-slot-label', textContent: `${slot.icon} ${slot.label}` }));
+        tasksForSlot.forEach(task => slotCell.appendChild(buildCalTask(task, conflictIds)));
+        dayCell.appendChild(slotCell);
+      });
+      grid.appendChild(dayCell);
+    });
+
+    wrapper.appendChild(grid);
+    wrapper.appendChild(Utils.el('p', {
+      style: { fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '12px', textAlign: 'center' },
+      textContent: `显示 ${user.name} 的任务日程 · 点击任务可编辑详情 · 可上下滚动查看全部`,
+    }));
+
+    return wrapper;
+  },
+
+  getWeekTitle() {
+    const monday = Utils.getMonday(this.calendarDate);
+    const sunday = Utils.addDays(monday, 6);
+    return `${monday.getFullYear()}年 ${monday.getMonth() + 1}月${monday.getDate()}日 - ${sunday.getMonth() + 1}月${sunday.getDate()}日`;
+  },
+
+  /* ---- 甘特图视图 ---- */
+  renderGanttView() {
+    const wrapper = Utils.el('div', { className: 'gantt-view' });
+
+    // 确定时间范围：取所有任务的最早和最晚日期
+    const tasks = Store.getTasks();
+    if (tasks.length === 0) {
+      wrapper.appendChild(Utils.el('div', { className: 'empty-state' }, [
+        Utils.el('div', { className: 'empty-state-icon', textContent: '📊' }),
+        Utils.el('div', { className: 'empty-state-text', textContent: '暂无任务数据' }),
+      ]));
+      return wrapper;
+    }
+
+    let minDate = Utils.parseDate(tasks[0].startDate);
+    let maxDate = Utils.parseDate(tasks[0].endDate);
+    tasks.forEach(t => {
+      const s = Utils.parseDate(t.startDate);
+      const e = Utils.parseDate(t.endDate);
+      if (s < minDate) minDate = s;
+      if (e > maxDate) maxDate = e;
+    });
+
+    // 扩展前后各2天
+    minDate = Utils.addDays(minDate, -2);
+    maxDate = Utils.addDays(maxDate, 2);
+
+    const totalDays = Math.round((maxDate - minDate) / (1000 * 60 * 60 * 24)) + 1;
+    const dayWidth = 40; // 每天宽度
+
+    // 头部
+    const headerDiv = Utils.el('div', { className: 'gantt-header' }, [
+      Utils.el('div', { className: 'gantt-title', textContent: '流水线总览' }),
+      Utils.el('div', { className: 'calendar-legend' }, [
+        ...Store.getProjects().map(p => Utils.el('div', { className: 'legend-item' }, [
+          Utils.el('span', { className: 'legend-dot', style: { background: p.color } }),
+          Utils.el('span', { textContent: p.name }),
+        ])),
+        Utils.el('div', { className: 'legend-item' }, [
+          Utils.el('span', { textContent: '⚠', style: { color: 'var(--color-conflict)' } }),
+          Utils.el('span', { textContent: '冲突' }),
+        ]),
+      ]),
+    ]);
+    wrapper.appendChild(headerDiv);
+
+    // 甘特图主体
+    const body = Utils.el('div', { className: 'gantt-body' });
+    const grid = Utils.el('div', { className: 'gantt-grid', style: { minWidth: (200 + totalDays * dayWidth) + 'px' } });
+
+    // 时间轴表头
+    const timelineHeader = Utils.el('div', { className: 'gantt-timeline-header', style: { marginLeft: '200px' } });
+    for (let i = 0; i < totalDays; i++) {
+      const date = Utils.addDays(minDate, i);
+      const isWeekend = Utils.isWeekend(date);
+      const isToday = Utils.isToday(date);
+      timelineHeader.appendChild(Utils.el('div', {
+        className: 'gantt-day-header' + (isWeekend ? ' weekend' : '') + (isToday ? ' today' : ''),
+        style: { width: dayWidth + 'px' },
+      }, [
+        Utils.el('span', { textContent: date.getMonth() + 1 + '/' + date.getDate() }),
+        Utils.el('span', { className: 'day-num', textContent: date.getDate() }),
+      ]));
+    }
+    grid.appendChild(timelineHeader);
+
+    // 按项目分组渲染任务行
+    const conflictIds = Conflict.getConflictTaskIds();
+    Store.getProjects().forEach(project => {
+      const projectEpisodes = Store.getEpisodes(project.id);
+      projectEpisodes.forEach(ep => {
+        const epTasks = Store.getTasks(ep.id).sort((a, b) => a.step - b.step);
+        epTasks.forEach(task => {
+          const row = Utils.el('div', { className: 'gantt-row', style: { position: 'relative' } });
+
+          // 任务标签
+          const label = Utils.el('div', {
+            className: 'gantt-task-label',
+            style: { position: 'sticky', left: '0', width: '200px', background: 'var(--bg-card)', zIndex: 2, borderRight: '2px solid var(--border-color)' },
+          }, [
+            Utils.el('span', { className: 'project-color-dot', style: { background: project.color, width: '6px', height: '6px' } }),
+            Utils.el('span', { textContent: `${ep.name} · ${task.name}`, style: { overflow: 'hidden', textOverflow: 'ellipsis' } }),
+          ]);
+          row.appendChild(label);
+
+          // 时间轴区域
+          const timelineArea = Utils.el('div', { style: { position: 'relative', flex: '1', height: '36px' } });
+
+          // 周末背景
+          for (let i = 0; i < totalDays; i++) {
+            const date = Utils.addDays(minDate, i);
+            if (Utils.isWeekend(date)) {
+              timelineArea.appendChild(Utils.el('div', {
+                style: {
+                  position: 'absolute', left: (i * dayWidth) + 'px', width: dayWidth + 'px',
+                  top: '0', bottom: '0', background: 'rgba(0,0,0,0.02)',
+                },
+              }));
+            }
+          }
+
+          // 今天指示线
+          const todayOffset = Utils.diffDays(Utils.formatDate(new Date()), Utils.formatDate(minDate));
+          if (todayOffset >= 0 && todayOffset < totalDays) {
+            timelineArea.appendChild(Utils.el('div', {
+              className: 'gantt-today-line',
+              style: { left: (todayOffset * dayWidth + dayWidth / 2) + 'px' },
+            }));
+          }
+
+          // 任务条
+          const taskStart = Utils.parseDate(task.startDate);
+          const taskEnd = Utils.parseDate(task.endDate);
+          const startOffset = Math.round((taskStart - minDate) / (1000 * 60 * 60 * 24));
+          const duration = Math.round((taskEnd - taskStart) / (1000 * 60 * 60 * 24)) + 1;
+          const hasConflict = conflictIds.has(task.id);
+
+          const bar = Utils.el('div', {
+            className: 'gantt-bar' + (task.status === 'done' ? ' gantt-bar-done' : '') + (hasConflict ? ' has-conflict' : ''),
+            style: {
+              left: (startOffset * dayWidth + 2) + 'px',
+              width: (duration * dayWidth - 4) + 'px',
+              background: project.color,
+            },
+            textContent: task.name,
+            title: `${ep.name} - ${task.name}\n${Utils.formatDateCN(task.startDate)} ~ ${Utils.formatDateCN(task.endDate)}\n负责人: ${Store.getUser(task.assigneeId)?.name}`,
+            onclick: () => Modals.showTaskEditor(task, ep.id, project.id),
+          });
+
+          // 进行中任务显示进度条
+          if (task.status === 'progress') {
+            bar.classList.add('gantt-bar-progress');
+            bar.style.setProperty('--progress', '50%');
+          }
+
+          timelineArea.appendChild(bar);
+          row.appendChild(timelineArea);
+          grid.appendChild(row);
+        });
+      });
+    });
+
+    body.appendChild(grid);
+    wrapper.appendChild(body);
+    wrapper.appendChild(Utils.el('p', {
+      style: { fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '12px', textAlign: 'center' },
+      textContent: '点击任务条可编辑详情 · 竖线为今天',
+    }));
+
+    return wrapper;
+  },
+
+  /* ---- 数据分析视图 ---- */
+  /* 计算选定周期下的时间区间 [start, end] */
+  getAnalysisRange() {
+    const anchor = new Date(this.analysisAnchor);
+    const range = this.analysisRange;
+    let start, end, label, prevStart, prevEnd;
+
+    if (range === 'day') {
+      start = new Date(anchor); start.setHours(0,0,0,0);
+      end = new Date(anchor); end.setHours(23,59,59,999);
+      label = `${start.getFullYear()}年${start.getMonth()+1}月${start.getDate()}日`;
+      prevStart = Utils.addDays(start, -1); prevEnd = Utils.addDays(end, -1);
+    } else if (range === 'week') {
+      const weekDays = Utils.getWeekDays(anchor);
+      start = weekDays[0]; end = weekDays[6];
+      end.setHours(23,59,59,999);
+      const endNext = Utils.addDays(start, -1);
+      const startPrev = Utils.addDays(start, -7);
+      prevStart = startPrev; prevEnd = endNext;
+      label = `${Utils.formatDateCN(Utils.formatDate(start))} ~ ${Utils.formatDateCN(Utils.formatDate(end))}`;
+    } else if (range === 'month') {
+      start = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+      end = new Date(anchor.getFullYear(), anchor.getMonth()+1, 0, 23,59,59,999);
+      label = `${start.getFullYear()}年${start.getMonth()+1}月`;
+      prevStart = new Date(anchor.getFullYear(), anchor.getMonth()-1, 1);
+      prevEnd = new Date(anchor.getFullYear(), anchor.getMonth(), 0, 23,59,59,999);
+    } else if (range === 'year') {
+      start = new Date(anchor.getFullYear(), 0, 1);
+      end = new Date(anchor.getFullYear(), 11, 31, 23,59,59,999);
+      label = `${start.getFullYear()}年`;
+      prevStart = new Date(anchor.getFullYear()-1, 0, 1);
+      prevEnd = new Date(anchor.getFullYear()-1, 11, 31, 23,59,59,999);
+    }
+    return {
+      start: Utils.formatDate(start),
+      end: Utils.formatDate(end),
+      prevStart: Utils.formatDate(prevStart),
+      prevEnd: Utils.formatDate(prevEnd),
+      label,
+    };
+  },
+
+  shiftAnchor(delta) {
+    const a = new Date(this.analysisAnchor);
+    if (this.analysisRange === 'day') this.analysisAnchor = Utils.addDays(a, delta);
+    else if (this.analysisRange === 'week') this.analysisAnchor = Utils.addDays(a, delta * 7);
+    else if (this.analysisRange === 'month') this.analysisAnchor = new Date(a.getFullYear(), a.getMonth() + delta, a.getDate());
+    else this.analysisAnchor = new Date(a.getFullYear() + delta, a.getMonth(), a.getDate());
+    this.render();
+  },
+
+  renderAnalysisView() {
+    const wrapper = Utils.el('div', { className: 'analysis-view' });
+
+    // ===== 周期切换栏 =====
+    const rangeBar = Utils.el('div', { className: 'analysis-range-bar' });
+    const ranges = [
+      { value: 'day',   icon: '☀️', label: '日' },
+      { value: 'week',  icon: '📅', label: '周' },
+      { value: 'month', icon: '🗓️', label: '月' },
+      { value: 'year',  icon: '📆', label: '年' },
+    ];
+    ranges.forEach(r => {
+      rangeBar.appendChild(Utils.el('button', {
+        className: 'range-btn' + (this.analysisRange === r.value ? ' active' : ''),
+        innerHTML: `<span>${r.icon}</span> ${r.label}`,
+        onclick: () => { this.analysisRange = r.value; this.render(); },
+      }));
+    });
+    // 周期步进
+    const stepRow = Utils.el('div', { className: 'range-step-row' }, [
+      Utils.el('button', { className: 'btn btn-ghost btn-sm', textContent: '◀ 上一个', onclick: () => this.shiftAnchor(-1) }),
+      Utils.el('button', { className: 'btn btn-ghost btn-sm', textContent: '回到今天', onclick: () => { this.analysisAnchor = new Date(); this.render(); } }),
+      Utils.el('button', { className: 'btn btn-ghost btn-sm', textContent: '下一个 ▶', onclick: () => this.shiftAnchor(1) }),
+    ]);
+    wrapper.appendChild(rangeBar);
+    wrapper.appendChild(stepRow);
+
+    const { start, end, prevStart, prevEnd, label } = this.getAnalysisRange();
+
+    // ===== 周期标题 =====
+    const periodTitle = Utils.el('div', { className: 'analysis-period-title' }, [
+      Utils.el('div', { className: 'analysis-period-label', textContent: '📊 当前周期' }),
+      Utils.el('div', { className: 'analysis-period-range', textContent: label }),
+    ]);
+    wrapper.appendChild(periodTitle);
+
+    // ===== 该周期内的剧集与任务 =====
+    const tasksInRange = Store.getTasks().filter(t => Utils.rangesOverlap(t.startDate, t.endDate, start, end));
+    const episodesInRange = Store.getEpisodes().filter(e => {
+      const eTasks = Store.getTasks().filter(t => t.episodeId === e.id);
+      if (eTasks.length === 0) return false;
+      return eTasks.some(t => Utils.rangesOverlap(t.startDate, t.endDate, start, end));
+    });
+    const doneInRange = tasksInRange.filter(t => t.status === 'done').length;
+    const totalInRange = tasksInRange.length;
+    const episodesDone = episodesInRange.filter(e => e.status === 'done').length;
+    const rate = totalInRange > 0 ? Math.round(doneInRange / totalInRange * 100) : 0;
+
+    // 上周期同期数据（用于环比对比）
+    const tasksPrev = Store.getTasks().filter(t => Utils.rangesOverlap(t.startDate, t.endDate, prevStart, prevEnd));
+    const donePrev = tasksPrev.filter(t => t.status === 'done').length;
+    const deltaDone = doneInRange - donePrev;
+    const deltaTotal = totalInRange - tasksPrev.length;
+    const ratePrev = tasksPrev.length > 0 ? Math.round(donePrev / tasksPrev.length * 100) : 0;
+    const deltaRate = rate - ratePrev;
+    const episodesPrev = Store.getEpisodes().filter(e => {
+      const eTasks = Store.getTasks().filter(t => t.episodeId === e.id);
+      return eTasks.length > 0 && eTasks.some(t => Utils.rangesOverlap(t.startDate, t.endDate, prevStart, prevEnd));
+    });
+    const deltaEpisodesDone = episodesDone - episodesPrev.filter(e => e.status === 'done').length;
+
+    // 顶部 4 个核心数字卡（纯任务完成统计，带环比）
+    const bigStats = Utils.el('div', { className: 'analysis-bigstats' });
+    const bigRows = [
+      { label: '完成任务', value: `${doneInRange} / ${totalInRange}`, delta: deltaDone, deltaSuffix: ' 项', icon: '✅', color: 'var(--color-success)' },
+      { label: '完成率', value: rate + '%', delta: deltaRate, deltaSuffix: ' pp', icon: '🎯', color: 'var(--color-info)' },
+      { label: '任务总数', value: totalInRange, delta: deltaTotal, deltaSuffix: ' 项', icon: '📋', color: 'var(--text-primary)' },
+      { label: '完成剧集', value: `${episodesDone} / ${episodesInRange.length}`, delta: deltaEpisodesDone, deltaSuffix: ' 个', icon: '🎬', color: 'var(--color-project-a)' },
+    ];
+    bigRows.forEach(b => {
+      const deltaHtml = b.delta !== undefined
+        ? (b.delta >= 0
+            ? `<span class="delta-up">↑ ${b.delta}${b.deltaSuffix || ''}</span> 较上周期`
+            : `<span class="delta-down">↓ ${Math.abs(b.delta)}${b.deltaSuffix || ''}</span> 较上周期`)
+        : '';
+      bigStats.appendChild(Utils.el('div', { className: 'bigstat-card' }, [
+        Utils.el('div', { className: 'bigstat-label', textContent: b.icon + ' ' + b.label }),
+        Utils.el('div', { className: 'bigstat-value', textContent: b.value, style: { color: b.color } }),
+        Utils.el('div', { className: 'bigstat-delta', innerHTML: deltaHtml }),
+      ]));
+    });
+    wrapper.appendChild(bigStats);
+
+    // ===== 完成趋势图（按日 / 按周 / 按月 / 按年） =====
+    const trendSection = Utils.el('div', { className: 'review-card' }, [
+      Utils.el('div', { className: 'review-week', textContent: '📈 完成趋势 · ' + label }),
+    ]);
+    trendSection.appendChild(this.renderAnalysisTrend());
+    wrapper.appendChild(trendSection);
+
+    // ===== 各项目周期贡献 =====
+    const projectSection = Utils.el('div', { className: 'review-card' }, [
+      Utils.el('div', { className: 'review-week', textContent: '🎯 各项目周期完成情况' }),
+    ]);
+    Store.getProjects().forEach(p => {
+      const pIn = tasksInRange.filter(t => t.projectId === p.id);
+      const pDone = pIn.filter(t => t.status === 'done').length;
+      const pPct = pIn.length > 0 ? Math.round(pDone / pIn.length * 100) : 0;
+
+      projectSection.appendChild(Utils.el('div', { style: { marginBottom: '14px' } }, [
+        Utils.el('div', { style: { display: 'flex', justifyContent: 'space-between', marginBottom: '6px' } }, [
+          Utils.el('span', { textContent: `${p.name}`, style: { fontWeight: '600', fontSize: '13px' } }),
+          Utils.el('span', { textContent: `${pDone} / ${pIn.length} (${pPct}%)`, style: { fontWeight: '700', color: p.color } }),
+        ]),
+        Utils.el('div', { className: 'progress-bar' }, [
+          Utils.el('div', { className: 'progress-fill', style: { width: pPct + '%', background: p.color } }),
+        ]),
+      ]));
+    });
+    wrapper.appendChild(projectSection);
+
+    // ===== 周期剧集明细 =====
+    const epListSection = Utils.el('div', { className: 'review-card' }, [
+      Utils.el('div', { className: 'review-week', textContent: `🎬 周期内剧集明细 · ${episodesInRange.length} 个` }),
+    ]);
+    if (episodesInRange.length === 0) {
+      epListSection.appendChild(Utils.el('div', { className: 'review-section-content', textContent: '该周期内暂无剧集' }));
+    } else {
+      episodesInRange.forEach(ep => {
+        const p = Store.getProject(ep.projectId);
+        const epTasks = tasksInRange.filter(t => t.episodeId === ep.id);
+        const epDone = epTasks.filter(t => t.status === 'done').length;
+        const epRow = Utils.el('div', { className: 'analysis-ep-row' }, [
+          Utils.el('span', { className: 'project-color-dot', style: { background: p?.color || '#999' } }),
+          Utils.el('span', { style: { flex: 1, fontWeight: '600' }, textContent: ep.name }),
+          Utils.el('span', { style: { color: 'var(--text-tertiary)', fontSize: '12px' }, textContent: p?.name || '' }),
+          Utils.el('span', {
+            className: 'status-tag ' + (ep.status === 'done' ? 'status-done' : 'status-progress'),
+            textContent: ep.status === 'done' ? '✅ 已完成' : '🔄 进行中',
+          }),
+          Utils.el('span', { style: { color: 'var(--text-primary)', fontWeight: '600' }, textContent: `${epDone} / ${epTasks.length}` }),
+        ]);
+        epListSection.appendChild(epRow);
+      });
+    }
+    wrapper.appendChild(epListSection);
+
+    // ===== 负责人完成情况（按周期） =====
+    const workloadSection = Utils.el('div', { className: 'review-card' }, [
+      Utils.el('div', { className: 'review-week', textContent: '👥 团队成员任务完成情况 · 周期内' }),
+    ]);
+    Store.getUsers().forEach(u => {
+      const uIn = tasksInRange.filter(t => Store.getTaskAssigneeIds(t).includes(u.id));
+      if (uIn.length === 0) return;
+      const uDone = uIn.filter(t => t.status === 'done').length;
+      workloadSection.appendChild(Utils.el('div', { className: 'analysis-workload-row' }, [
+        Utils.el('span', { style: { fontWeight: '600' }, textContent: `${u.avatar} ${u.name}` }),
+        Utils.el('span', { style: { color: 'var(--text-tertiary)', fontSize: '12px' }, textContent: u.role }),
+        Utils.el('div', { className: 'workload-bar-wrapper' }, [
+          Utils.el('div', { className: 'workload-bar', style: { width: (uDone / uIn.length * 100) + '%' } }),
+        ]),
+        Utils.el('span', { style: { color: 'var(--text-primary)', fontWeight: '600', fontVariantNumeric: 'tabular-nums' }, textContent: `${uDone} / ${uIn.length}` }),
+      ]));
+    });
+    wrapper.appendChild(workloadSection);
+
+    return wrapper;
+  },
+
+  /* ---- 完成趋势图（按时段） ---- */
+  renderAnalysisTrend() {
+    const wrap = Utils.el('div', { className: 'analysis-trend' });
+    const { start, end } = this.getAnalysisRange();
+
+    // 决定分隔粒度
+    // 每个桶携带 filter 函数：日视图按时段（上午/下午/晚上/全天）分桶，其余按日期区间
+    const tasks = Store.getTasks();
+    const inRange = (t) => Utils.rangesOverlap(t.startDate, t.endDate, start, end);
+    let buckets = []; // [{key, label, filter}]
+    if (this.analysisRange === 'day') {
+      // 按任务时段分桶：上午 / 下午 / 晚上 / 全天
+      [
+        { label: '上午', key: 'morning' },
+        { label: '下午', key: 'afternoon' },
+        { label: '晚上', key: 'evening' },
+        { label: '全天', key: 'all-day' },
+      ].forEach(s => {
+        buckets.push({
+          key: s.key, label: s.label,
+          filter: t => inRange(t) && (t.timeOfDay || 'morning') === s.key,
+        });
+      });
+    } else if (this.analysisRange === 'week') {
+      // 按周7天
+      const s = Utils.parseDate(start);
+      for (let i=0;i<7;i++) {
+        const bStart = Utils.formatDate(Utils.addDays(s, i));
+        const bEnd = bStart;
+        buckets.push({
+          key: i, label: ['一','二','三','四','五','六','日'][i],
+          filter: t => Utils.rangesOverlap(t.startDate, t.endDate, bStart, bEnd),
+        });
+      }
+    } else if (this.analysisRange === 'month') {
+      // 按天（取当月天数）
+      const s = Utils.parseDate(start);
+      const year = s.getFullYear(), month = s.getMonth();
+      const days = new Date(year, month+1, 0).getDate();
+      for (let i=1;i<=days;i++) {
+        const d = new Date(year, month, i);
+        const bStart = Utils.formatDate(d);
+        buckets.push({
+          key: i, label: String(i),
+          filter: t => Utils.rangesOverlap(t.startDate, t.endDate, bStart, bStart),
+        });
+      }
+    } else {
+      // 按月
+      const s = Utils.parseDate(start);
+      const year = s.getFullYear();
+      for (let m=0;m<12;m++) {
+        const bStart = Utils.formatDate(new Date(year, m, 1));
+        const bEnd = Utils.formatDate(new Date(year, m+1, 0));
+        buckets.push({
+          key: m, label: `${m+1}月`,
+          filter: t => Utils.rangesOverlap(t.startDate, t.endDate, bStart, bEnd),
+        });
+      }
+    }
+
+    const bucketStats = buckets.map(b => {
+      const inB = tasks.filter(b.filter);
+      // 剧集去重统计：有任务落在该桶内的剧集数 / 其中已完成的数量
+      const epIds = new Set(inB.map(t => t.episodeId));
+      let doneEpisodes = 0;
+      epIds.forEach(id => {
+        const ep = Store.getEpisode(id);
+        if (ep && ep.status === 'done') doneEpisodes++;
+      });
+      const doneTasks = inB.filter(t => t.status === 'done').length;
+      return { ...b, doneEpisodes, totalEpisodes: epIds.size, doneTasks, totalTasks: inB.length };
+    });
+
+    // 找出最大值作为纵轴比例尺
+    const maxVal = Math.max(1, ...bucketStats.map(b => Math.max(b.doneTasks, b.doneEpisodes)));
+
+    // 柱状条
+    const chartArea = Utils.el('div', { className: 'trend-chart' });
+    bucketStats.forEach(b => {
+      const heightPctTasks = (b.doneTasks / maxVal) * 100;
+      const heightPctEpisodes = (b.doneEpisodes / maxVal) * 100;
+      const col = Utils.el('div', { className: 'trend-col' });
+      const bars = Utils.el('div', { className: 'trend-bars' }, [
+        Utils.el('div', {
+          className: 'trend-bar trend-bar-ep',
+          style: { height: heightPctEpisodes + '%' },
+          title: `${b.label}: 完成 ${b.doneEpisodes} / ${b.totalEpisodes} 个剧集`,
+        }),
+        Utils.el('div', {
+          className: 'trend-bar trend-bar-task',
+          style: { height: heightPctTasks + '%' },
+          title: `${b.label}: 完成 ${b.doneTasks} / ${b.totalTasks} 个任务`,
+        }),
+      ]);
+      col.appendChild(bars);
+      col.appendChild(Utils.el('div', { className: 'trend-col-label', textContent: b.label }));
+      chartArea.appendChild(col);
+    });
+    wrap.appendChild(chartArea);
+
+    // 图例
+    const legend = Utils.el('div', { className: 'trend-legend' }, [
+      Utils.el('div', { className: 'trend-legend-item' }, [
+        Utils.el('span', { className: 'trend-legend-dot trend-bar-ep' }),
+        Utils.el('span', { textContent: '完成剧集数' }),
+      ]),
+      Utils.el('div', { className: 'trend-legend-item' }, [
+        Utils.el('span', { className: 'trend-legend-dot trend-bar-task' }),
+        Utils.el('span', { textContent: '完成任务数' }),
+      ]),
+    ]);
+    wrap.appendChild(legend);
+
+    // 汇总
+    const totalDoneT = bucketStats.reduce((s,b)=>s+b.doneTasks, 0);
+    const totalDoneE = bucketStats.reduce((s,b)=>s+b.doneEpisodes, 0);
+    const totalAllT = bucketStats.reduce((s,b)=>s+b.totalTasks, 0);
+    const totalAllE = bucketStats.reduce((s,b)=>s+b.totalEpisodes, 0);
+    wrap.appendChild(Utils.el('div', { className: 'trend-summary' }, [
+      Utils.el('span', { textContent: `📊 本周期汇总：完成 ${totalDoneT}/${totalAllT} 项任务 · ${totalDoneE}/${totalAllE} 个剧集` }),
+    ]));
+
+    return wrap;
+  },
+
+
+  /* ---- 每周复盘视图（已合并到数据分析，本方法保留为占位避免旧调用报错） ---- */
+  renderReviewView() {
+    return Utils.el('div', { className: 'review-view' }, [
+      Utils.el('div', { className: 'review-card' }, [
+        Utils.el('div', { className: 'review-week', textContent: '📝 每周复盘已迁至「数据分析」页面底部' }),
+      ]),
+    ]);
+  },
+};
+
+/* ===== 模态框管理 ===== */
+const Modals = {
+  show(content) {
+    this.close();
+    const overlay = Utils.el('div', { className: 'modal-overlay', onclick: (e) => { if (e.target === overlay) this.close(); } });
+    overlay.appendChild(content);
+    document.getElementById('modalContainer').appendChild(overlay);
+  },
+
+  close() {
+    document.getElementById('modalContainer').innerHTML = '';
+  },
+
+  // 自定义确认弹窗（替代浏览器原生 confirm，避免嵌入式环境拦截）
+  confirm(opts) {
+    this.close();
+    const { title = '确认操作', message = '', confirmText = '确认', cancelText = '取消', danger = false, onConfirm } = opts || {};
+    const overlay = Utils.el('div', {
+      className: 'modal-overlay',
+      onclick: (e) => { if (e.target === overlay) this.close(); },
+    });
+    const modal = Utils.el('div', { className: 'modal modal-confirm' });
+    modal.appendChild(Utils.el('div', { className: 'modal-header' }, [
+      Utils.el('div', { className: 'modal-title', textContent: title }),
+    ]));
+    const body = Utils.el('div', { className: 'modal-body' });
+    if (message) body.appendChild(Utils.el('p', { className: 'modal-confirm-message', textContent: message }));
+    modal.appendChild(body);
+    const footer = Utils.el('div', { className: 'modal-footer' });
+    footer.appendChild(Utils.el('button', {
+      className: 'btn btn-ghost',
+      textContent: cancelText,
+      onclick: () => this.close(),
+    }));
+    footer.appendChild(Utils.el('button', {
+      className: 'btn ' + (danger ? 'btn-danger' : 'btn-primary'),
+      textContent: confirmText,
+      onclick: () => {
+        this.close();
+        if (typeof onConfirm === 'function') onConfirm();
+      },
+    }));
+    modal.appendChild(footer);
+    overlay.appendChild(modal);
+    document.getElementById('modalContainer').appendChild(overlay);
+  },
+
+  // 云端数据库配置向导（开源版：连接自己的 Supabase 项目）
+  showCloudConfig() {
+    this.close();
+    const overlay = Utils.el('div', {
+      className: 'modal-overlay',
+      onclick: (e) => { if (e.target === overlay) this.close(); },
+    });
+    const modal = Utils.el('div', { className: 'modal' });
+    modal.appendChild(Utils.el('div', { className: 'modal-header' }, [
+      Utils.el('div', { className: 'modal-title', textContent: '☁️ 连接云端数据库（Supabase）' }),
+      Utils.el('button', { className: 'modal-close', textContent: '×', onclick: () => this.close() }),
+    ]));
+    const body = Utils.el('div', { className: 'modal-body' });
+
+    const existing = CloudSync.getConfig();
+    const SQL_TEXT = `CREATE TABLE IF NOT EXISTS public.workbench (
+  id TEXT PRIMARY KEY,
+  data JSONB NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT now(),
+  updated_by TEXT,
+  client_id TEXT
+);
+ALTER TABLE public.workbench ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "workbench_all" ON public.workbench
+  FOR ALL TO anon, authenticated
+  USING (true) WITH CHECK (true);
+GRANT ALL ON public.workbench TO anon, authenticated;`;
+
+    body.appendChild(Utils.el('p', {
+      style: { fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.7' },
+      innerHTML: '连接你自己的 <b>Supabase</b> 项目后，团队成员在任意设备打开本页面都能实时共享日程（约 5 秒同步一次）。<br>三步完成：',
+    }));
+    body.appendChild(Utils.el('ol', {
+      style: { fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '2', paddingLeft: '20px' },
+      innerHTML: '<li>到 <a href="https://supabase.com" target="_blank" rel="noopener">supabase.com</a> 免费注册并新建一个项目</li><li>在 SQL Editor 中执行下面的建表语句</li><li>把项目 URL 和 anon key 粘贴到下方（Project Settings → API）</li>',
+    }));
+
+    // 建表 SQL（可复制）
+    body.appendChild(Utils.el('div', { className: 'modal-section-title', textContent: '建表 SQL（点击复制）', style: { fontSize: '12px', fontWeight: '600', margin: '10px 0 4px', color: 'var(--text-tertiary)' } }));
+    const sqlBox = Utils.el('pre', {
+      textContent: SQL_TEXT,
+      title: '点击复制',
+      style: {
+        background: 'var(--bg-tag)', padding: '10px', borderRadius: '6px',
+        fontSize: '11px', overflow: 'auto', maxHeight: '150px', cursor: 'pointer',
+        border: '1px solid var(--border-light)', whiteSpace: 'pre',
+      },
+      onclick: () => {
+        navigator.clipboard.writeText(SQL_TEXT).then(
+          () => Utils.showToast('SQL 已复制，去 Supabase SQL Editor 粘贴执行', 'success'),
+          () => Utils.showToast('复制失败，请手动选择复制', 'warning')
+        );
+      },
+    });
+    body.appendChild(sqlBox);
+
+    // 输入框
+    const urlInput = Utils.el('input', {
+      className: 'form-input', type: 'text',
+      placeholder: 'https://xxxxx.supabase.co',
+      value: existing ? existing.url : '',
+      style: { width: '100%', marginTop: '12px' },
+    });
+    const keyInput = Utils.el('input', {
+      className: 'form-input', type: 'text',
+      placeholder: 'anon public key（eyJhbGciOi...）',
+      value: existing ? existing.key : '',
+      style: { width: '100%', marginTop: '8px' },
+    });
+    body.appendChild(urlInput);
+    body.appendChild(keyInput);
+
+    const errEl = Utils.el('div', { className: 'auth-err' });
+    body.appendChild(errEl);
+    modal.appendChild(body);
+
+    const footer = Utils.el('div', { className: 'modal-footer' });
+    footer.appendChild(Utils.el('button', {
+      className: 'btn btn-ghost', textContent: '跳过（仅本机使用）',
+      onclick: () => { this.close(); Utils.showToast('未连接云端，数据仅保存在本机', 'info'); },
+    }));
+    footer.appendChild(Utils.el('button', {
+      className: 'btn btn-danger', textContent: '清除配置', title: '清除已保存的连接配置',
+      onclick: () => {
+        CloudSync.clearConfig();
+        Utils.showToast('已清除云端配置', 'info');
+        this.close();
+      },
+    }));
+    const saveBtn = Utils.el('button', { className: 'btn btn-primary', textContent: '保存并连接' });
+    saveBtn.addEventListener('click', async () => {
+      const url = urlInput.value.trim();
+      const key = keyInput.value.trim();
+      if (!/^https:\/\/.+\.supabase\.co/.test(url)) { errEl.textContent = 'URL 格式不对，应为 https://xxxxx.supabase.co'; return; }
+      if (key.length < 50) { errEl.textContent = 'anon key 看起来不完整，请到 Project Settings → API 复制完整 key'; return; }
+      saveBtn.textContent = '连接中…';
+      saveBtn.disabled = true;
+      try {
+        CloudSync.setConfig(url, key);
+        this.close();
+        await CloudSync.init(CloudSync.onRemoteChange || (() => Views.render()));
+        if (CloudSync.status === 'online') {
+          Utils.showToast('云端连接成功 🎉', 'success');
+          Views.render();
+        } else {
+          Utils.showToast('连接失败，请检查 URL / key / 是否已建表', 'warning', 6000);
+        }
+      } catch (e) {
+        saveBtn.textContent = '保存并连接';
+        saveBtn.disabled = false;
+        errEl.textContent = '连接失败：' + (e.message || e);
+      }
+    });
+    footer.appendChild(saveBtn);
+    modal.appendChild(footer);
+    overlay.appendChild(modal);
+    document.getElementById('modalContainer').appendChild(overlay);
+  },
+
+  // 选择负责人（任务表格内联点击切换）
+  pickAssignee(opts) {
+    const { currentAssigneeIds = [], title = '选择负责人', onPick } = opts || {};
+    // 兼容老的 currentAssigneeId 参数
+    const initialIds = Array.isArray(currentAssigneeIds) ? [...currentAssigneeIds] : (currentAssigneeIds ? [currentAssigneeIds] : []);
+    this.close();
+    const overlay = Utils.el('div', {
+      className: 'modal-overlay',
+      onclick: (e) => { if (e.target === overlay) this.close(); },
+    });
+    const modal = Utils.el('div', { className: 'modal modal-pick' });
+
+    modal.appendChild(Utils.el('div', { className: 'modal-header' }, [
+      Utils.el('div', { className: 'modal-title', textContent: title }),
+      Utils.el('button', {
+        className: 'modal-close',
+        textContent: '×',
+        onclick: () => this.close(),
+      }),
+    ]));
+
+    // 多选状态：每次点 user 行切换选中
+    const selected = new Set(initialIds);
+
+    const body = Utils.el('div', { className: 'modal-body pick-list' });
+    Store.getUsers().forEach(u => {
+      const isCurrent = selected.has(u.id);
+      const item = Utils.el('div', {
+        className: 'pick-item' + (isCurrent ? ' current' : ''),
+        onclick: () => {
+          if (selected.has(u.id)) selected.delete(u.id);
+          else selected.add(u.id);
+          const nowSelected = selected.has(u.id);
+          item.classList.toggle('current', nowSelected);
+          const check = item.querySelector('.pick-check');
+          if (nowSelected && !check) {
+            item.appendChild(Utils.el('span', { className: 'pick-check', textContent: '✓' }));
+          } else if (!nowSelected && check) {
+            check.remove();
+          }
+          updateConfirmButton();
+        },
+      }, [
+        Utils.el('span', { className: 'pick-avatar', textContent: u.avatar || '👤' }),
+        Utils.el('div', { className: 'pick-info' }, [
+          Utils.el('div', { className: 'pick-name', textContent: u.name }),
+          Utils.el('div', { className: 'pick-role', textContent: u.role || '' }),
+        ]),
+        isCurrent ? Utils.el('span', { className: 'pick-check', textContent: '✓' }) : null,
+      ]);
+      body.appendChild(item);
+    });
+
+    // 底部确定按钮
+    const footer = Utils.el('div', { className: 'modal-footer pick-footer' });
+    const confirmBtn = Utils.el('button', {
+      className: 'btn btn-primary',
+      textContent: `确定（已选 ${initialIds.length} 人）`,
+      onclick: () => {
+        const ids = Array.from(selected);
+        this.close();
+        if (typeof onPick === 'function') onPick(ids);
+      },
+    });
+    const clearBtn = Utils.el('button', {
+      className: 'btn btn-ghost',
+      textContent: '清空',
+      onclick: () => {
+        this.close();
+        if (typeof onPick === 'function') onPick([]);
+      },
+    });
+    function updateConfirmButton() {
+      confirmBtn.textContent = `确定（已选 ${selected.size} 人）`;
+    }
+    footer.appendChild(clearBtn);
+    footer.appendChild(confirmBtn);
+
+    modal.appendChild(body);
+    modal.appendChild(footer);
+    overlay.appendChild(modal);
+    document.getElementById('modalContainer').appendChild(overlay);
+  },
+  showTaskEditor(task, episodeId, projectId) {
+    const isNew = !task;
+    const episode = Store.getEpisode(episodeId);
+    const project = Store.getProject(projectId);
+
+    const modal = Utils.el('div', { className: 'modal' });
+    modal.appendChild(Utils.el('div', { className: 'modal-header' }, [
+      Utils.el('div', { className: 'modal-title', textContent: isNew ? '添加任务' : '编辑任务' }),
+      Utils.el('button', { className: 'modal-close', textContent: '×', onclick: () => this.close() }),
+    ]));
+
+    const body = Utils.el('div', { className: 'modal-body' });
+
+    // 任务名称
+    body.appendChild(Utils.el('div', { className: 'form-group' }, [
+      Utils.el('label', { className: 'form-label', textContent: '任务名称' }),
+      Utils.el('input', {
+        className: 'form-input', type: 'text', value: task?.name || '', id: 'taskName',
+        placeholder: '输入任务名称',
+      }),
+    ]));
+
+    // 负责人
+    body.appendChild(Utils.el('div', { className: 'form-group' }, [
+      Utils.el('label', { className: 'form-label', textContent: '负责人' }),
+      (() => {
+        const select = Utils.el('select', { className: 'form-select', id: 'taskAssignee' });
+        Store.getUsers().forEach(u => {
+          const opt = Utils.el('option', { value: u.id, textContent: `${u.avatar} ${u.name} (${u.role})` });
+          if (task?.assigneeId === u.id) opt.selected = true;
+          select.appendChild(opt);
+        });
+        return select;
+      })(),
+    ]));
+
+    // 时间
+    body.appendChild(Utils.el('div', { className: 'form-row' }, [
+      Utils.el('div', { className: 'form-group' }, [
+        Utils.el('label', { className: 'form-label', textContent: '开始日期' }),
+        Utils.el('input', {
+          className: 'form-input', type: 'date', value: task?.startDate || Utils.formatDate(new Date()),
+          id: 'taskStart',
+        }),
+      ]),
+      Utils.el('div', { className: 'form-group' }, [
+        Utils.el('label', { className: 'form-label', textContent: '结束日期' }),
+        Utils.el('input', {
+          className: 'form-input', type: 'date', value: task?.endDate || Utils.formatDate(new Date()),
+          id: 'taskEnd',
+        }),
+      ]),
+    ]));
+
+    // 时段（上午/下午/晚上）+ 状态
+    body.appendChild(Utils.el('div', { className: 'form-row' }, [
+      Utils.el('div', { className: 'form-group' }, [
+        Utils.el('label', { className: 'form-label', textContent: '时段（工期）' }),
+        (() => {
+          // 改成 chip 单选组，避免浏览器原生下拉重复渲染图标
+          const options = [
+            { value: 'morning', icon: '🌅', label: '上午' },
+            { value: 'afternoon', icon: '☀️', label: '下午' },
+            { value: 'evening', icon: '🌙', label: '晚上' },
+            { value: 'all-day', icon: '📌', label: '全天' },
+          ];
+          const defaultDur = task?.duration || task?.timeOfDay || 'morning';
+          const group = Utils.el('div', { className: 'duration-chip-group', id: 'taskDuration' });
+          options.forEach(o => {
+            const chip = Utils.el('button', {
+              type: 'button',
+              className: 'duration-chip' + (defaultDur === o.value ? ' active' : ''),
+              dataset: { value: o.value },
+            }, [
+              Utils.el('span', { className: 'duration-chip-icon', textContent: o.icon }),
+              Utils.el('span', { textContent: o.label }),
+            ]);
+            chip.addEventListener('click', () => {
+              group.querySelectorAll('.duration-chip').forEach(c => c.classList.remove('active'));
+              chip.classList.add('active');
+            });
+            group.appendChild(chip);
+          });
+          return group;
+        })(),
+      ]),
+      Utils.el('div', { className: 'form-group' }, [
+        Utils.el('label', { className: 'form-label', textContent: '状态' }),
+        (() => {
+          const select = Utils.el('select', { className: 'form-select', id: 'taskStatus' });
+          const options = [
+            { value: 'todo', label: '○ 待办' },
+            { value: 'progress', label: '◐ 进行中' },
+            { value: 'done', label: '✓ 已完成' },
+          ];
+          options.forEach(o => {
+            const opt = Utils.el('option', { value: o.value, textContent: o.label });
+            if (task?.status === o.value) opt.selected = true;
+            select.appendChild(opt);
+          });
+          return select;
+        })(),
+      ]),
+    ]));
+
+    // 冲突提示（显示具体冲突的剧集 + 任务 + 负责人）
+    if (task) {
+      const taskConflicts = Conflict.getConflictsForTask(task.id);
+      if (taskConflicts.length > 0) {
+        const epSelf = Store.getEpisode(task.episodeId);
+        body.appendChild(Utils.el('div', { className: 'conflict-panel', style: { marginTop: '8px' } }, [
+          Utils.el('div', { className: 'conflict-panel-title', textContent: `⚠ 此任务（${epSelf?.name || '未命名'} · ${task.name}）存在 ${taskConflicts.length} 处冲突` }),
+          ...taskConflicts.map(c => {
+            const ep2 = Store.getEpisode(c.task2.episodeId);
+            const prj2 = Store.getProject(c.task2.projectId);
+            const item = Utils.el('div', {
+              className: 'conflict-list-item',
+              title: '点击查看冲突任务',
+              style: { cursor: 'pointer' },
+              onclick: () => Modals.showTaskEditor(c.task2, c.task2.episodeId, c.task2.projectId),
+            }, [
+              Utils.el('span', { textContent: '⟷', style: { color: 'var(--color-conflict)', fontWeight: '600' } }),
+              Utils.el('span', {
+                className: 'project-color-dot',
+                style: { background: prj2?.color },
+              }),
+              Utils.el('span', { className: 'conflict-ep-name', textContent: ep2?.name || '未命名剧集' }),
+              Utils.el('span', { className: 'conflict-task-name', textContent: `· ${c.task2.name}` }),
+              Utils.el('span', {
+                className: 'conflict-assignee',
+                textContent: `· ${Store.getUser(c.task2.assigneeId)?.name || ''}`,
+                style: { color: 'var(--text-tertiary)' },
+              }),
+            ]);
+            return item;
+          }),
+        ]));
+      }
+    }
+
+    modal.appendChild(body);
+
+    // 底部按钮
+    const footer = Utils.el('div', { className: 'modal-footer' });
+    if (!isNew && task) {
+      footer.appendChild(Utils.el('button', {
+        className: 'btn btn-danger btn-sm',
+        textContent: '删除任务',
+        onclick: () => {
+          Modals.confirm({
+            title: '删除任务',
+            message: `确认删除任务「${task.name}」？此操作不可恢复。`,
+            confirmText: '删除',
+            danger: true,
+            onConfirm: () => {
+              Store.deleteTask(task.id);
+              Utils.showToast('已删除任务', 'success');
+              Views.render();
+            },
+          });
+        },
+      }));
+    }
+    footer.appendChild(Utils.el('button', { className: 'btn btn-ghost', textContent: '取消', onclick: () => this.close() }));
+    footer.appendChild(Utils.el('button', {
+      className: 'btn btn-primary',
+      textContent: isNew ? '添加' : '保存',
+      onclick: () => this.saveTask(task, episodeId, projectId),
+    }));
+    modal.appendChild(footer);
+
+    this.show(modal);
+  },
+
+  // 保存任务（含级联检测）
+  saveTask(existingTask, episodeId, projectId) {
+    const name = document.getElementById('taskName').value.trim();
+    const assigneeId = document.getElementById('taskAssignee').value;
+    const startDate = document.getElementById('taskStart').value;
+    const endDate = document.getElementById('taskEnd').value;
+    // 时段 chip 组：取当前 active 按钮的 dataset.value
+    const activeChip = document.querySelector('#taskDuration .duration-chip.active');
+    const duration = activeChip ? activeChip.dataset.value : 'morning';
+    const status = document.getElementById('taskStatus').value;
+    // duration 字段在编辑器中当前代表时段
+    const timeOfDay = duration;
+
+    if (!name) { Utils.showToast('请输入任务名称', 'error'); return; }
+    if (!startDate || !endDate) { Utils.showToast('请选择日期', 'error'); return; }
+    if (Utils.parseDate(startDate) > Utils.parseDate(endDate)) { Utils.showToast('开始日期不能晚于结束日期', 'error'); return; }
+
+    if (existingTask) {
+      // 编辑现有任务：日期改动自动级联延展后续未完成任务
+      const dateChanged = (startDate !== existingTask.startDate || endDate !== existingTask.endDate);
+
+      Store.updateTask(existingTask.id, { name, assigneeId, timeOfDay, duration: timeOfDay, status });
+
+      if (dateChanged) {
+        Store.updateTaskAndCascade(existingTask.id, { startDate, endDate });
+        Utils.showToast(`任务已更新${Utils.diffDays(startDate, existingTask.startDate) !== 0 ? '· 后续工作项已自动延展' : ''}`, 'success');
+      } else {
+        Utils.showToast('任务已更新', 'success');
+      }
+      this.close();
+      Views.render();
+    } else {
+      // 新建任务
+      const newTask = Store.addCustomTask(episodeId, projectId, name, assigneeId, startDate, endDate, timeOfDay);
+      if (newTask) Store.updateTask(newTask.id, { timeOfDay, duration: timeOfDay, status });
+      this.close();
+      Utils.showToast('任务已添加', 'success');
+      Views.render();
+    }
+  },
+
+  // 级联变更确认弹窗
+  showCascadeConfirm(task, newStart, newEnd, changes, conflicts) {
+    const modal = Utils.el('div', { className: 'modal cascade-modal-content' });
+
+    const header = Utils.el('div', { className: 'modal-header' }, [
+      Utils.el('div', { className: 'modal-title', textContent: '日程级联变更' }),
+      Utils.el('button', { className: 'modal-close', textContent: '×', onclick: () => this.close() }),
+    ]);
+    modal.appendChild(header);
+
+    const body = Utils.el('div', { className: 'modal-body' });
+
+    // 触发任务变更信息
+    body.appendChild(Utils.el('div', { className: 'cascade-header' }, [
+      Utils.el('div', { className: 'cascade-icon', textContent: '⚡' }),
+      Utils.el('div', {}, [
+        Utils.el('div', { className: 'cascade-title', textContent: task.name }),
+        Utils.el('div', { className: 'cascade-subtitle', textContent:
+          `${Utils.formatDateCN(task.startDate)} → ${Utils.formatDateCN(newStart)}`
+        }),
+      ]),
+    ]));
+
+    // 级联变更列表
+    if (changes.length > 0) {
+      const list = Utils.el('div', { className: 'cascade-list' });
+      const episode = Store.getEpisode(task.episodeId);
+
+      changes.forEach(c => {
+        const item = Utils.el('div', { className: 'cascade-item' });
+        item.appendChild(Utils.el('div', { className: 'cascade-item-title', textContent: c.taskName }));
+
+        if (c.oldStart !== c.newStart) {
+          item.appendChild(Utils.el('div', { className: 'cascade-change-row' }, [
+            Utils.el('span', { className: 'cascade-old', textContent: Utils.formatDateCN(c.oldStart) }),
+            Utils.el('span', { className: 'cascade-arrow', textContent: '→' }),
+            Utils.el('span', { className: 'cascade-new', textContent: Utils.formatDateCN(c.newStart) }),
+          ]));
+        }
+        if (c.oldEnd !== c.newEnd && c.oldEnd !== c.oldStart) {
+          item.appendChild(Utils.el('div', { className: 'cascade-change-row' }, [
+            Utils.el('span', { textContent: '结束: ' }),
+            Utils.el('span', { className: 'cascade-old', textContent: Utils.formatDateCN(c.oldEnd) }),
+            Utils.el('span', { className: 'cascade-arrow', textContent: '→' }),
+            Utils.el('span', { className: 'cascade-new', textContent: Utils.formatDateCN(c.newEnd) }),
+          ]));
+        }
+
+        list.appendChild(item);
+      });
+
+      body.appendChild(list);
+    }
+
+    // 跨项目冲突
+    if (conflicts.length > 0) {
+      const conflictBox = Utils.el('div', { className: 'cascade-cross-project', style: { display: 'block' } });
+      conflictBox.appendChild(Utils.el('div', { textContent: '⚠ 同时影响其他项目排期：' }));
+      conflicts.forEach(c => {
+        conflictBox.appendChild(Utils.el('div', { style: { fontSize: '12px', marginTop: '4px' }, textContent:
+          `• ${c.task1} ⟷ ${c.task2} (${c.assignee})`
+        }));
+      });
+      body.appendChild(conflictBox);
+    }
+
+    modal.appendChild(body);
+
+    // 底部操作
+    const footer = Utils.el('div', { className: 'cascade-actions' });
+    footer.appendChild(Utils.el('button', {
+      className: 'btn btn-ghost',
+      textContent: '撤销级联',
+      onclick: () => {
+        // 撤销：不更新日期，保留原样
+        this.close();
+        Utils.showToast('已撤销变更', 'info');
+        Views.render();
+      },
+    }));
+    footer.appendChild(Utils.el('button', {
+      className: 'btn btn-primary',
+      textContent: '确认变更',
+      onclick: () => {
+        // 确认：更新日期并应用级联变更
+        Store.updateTask(task.id, { startDate: newStart, endDate: newEnd });
+        Cascade.applyChanges(changes);
+        this.close();
+        Utils.showToast(`已更新任务并级联调整 ${changes.length} 项任务`, 'success');
+        Views.render();
+      },
+    }));
+    modal.appendChild(footer);
+
+    this.show(modal);
+  },
+
+  // 新建剧集弹窗
+  showEpisodeEditor() {
+    const modal = Utils.el('div', { className: 'modal' });
+    modal.appendChild(Utils.el('div', { className: 'modal-header' }, [
+      Utils.el('div', { className: 'modal-title', textContent: '新建剧集/章节' }),
+      Utils.el('button', { className: 'modal-close', textContent: '×', onclick: () => this.close() }),
+    ]));
+
+    const body = Utils.el('div', { className: 'modal-body' });
+
+    // 项目选择
+    body.appendChild(Utils.el('div', { className: 'form-group' }, [
+      Utils.el('label', { className: 'form-label', textContent: '所属项目' }),
+      (() => {
+        const select = Utils.el('select', { className: 'form-select', id: 'epProject' });
+        Store.getProjects().forEach(p => {
+          const opt = Utils.el('option', { value: p.id, textContent: p.name });
+          if (Views.currentTab === p.id) opt.selected = true;
+          select.appendChild(opt);
+        });
+        select.addEventListener('change', () => {
+          const isBook = select.value === 'p3';
+          document.getElementById('epStartWrap').style.display = isBook ? 'none' : '';
+          document.getElementById('epDateLabel').textContent = isBook ? '章节名称' : '开始日期';
+        });
+        return select;
+      })(),
+    ]));
+
+    // 名称
+    body.appendChild(Utils.el('div', { className: 'form-group' }, [
+      Utils.el('label', { className: 'form-label', textContent: '名称', id: 'epDateLabel' }),
+      Utils.el('input', {
+        className: 'form-input', type: 'text', id: 'epName',
+        placeholder: '如：Ep.4、第三章、版本 2.0',
+      }),
+    ]));
+
+    // 开始日期
+    body.appendChild(Utils.el('div', { className: 'form-group', id: 'epStartWrap' }, [
+      Utils.el('label', { className: 'form-label', textContent: '开始日期' }),
+      Utils.el('input', {
+        className: 'form-input', type: 'date', id: 'epStart',
+        value: Utils.formatDate(new Date()),
+      }),
+      Utils.el('div', { className: 'form-hint', textContent: '系统将根据工作流模板自动生成任务步骤' }),
+    ]));
+
+    modal.appendChild(body);
+
+    const footer = Utils.el('div', { className: 'modal-footer' });
+    footer.appendChild(Utils.el('button', { className: 'btn btn-ghost', textContent: '取消', onclick: () => this.close() }));
+    footer.appendChild(Utils.el('button', {
+      className: 'btn btn-primary',
+      textContent: '创建',
+      onclick: () => {
+        const projectId = document.getElementById('epProject').value;
+        const name = document.getElementById('epName').value.trim();
+        const startDate = document.getElementById('epStart').value;
+
+        if (!name) { Utils.showToast('请输入名称', 'error'); return; }
+        if (projectId !== 'p3' && !startDate) { Utils.showToast('请选择开始日期', 'error'); return; }
+
+        if (projectId === 'p3') {
+          Store.addBookChapter(name, startDate);
+        } else {
+          Store.addEpisode(projectId, name, startDate);
+        }
+
+        this.close();
+        Utils.showToast('已创建「' + name + '」', 'success');
+        Views.currentTab = projectId;
+        Views.render();
+      },
+    }));
+    modal.appendChild(footer);
+
+    this.show(modal);
+  },
+};
+
+/* ===== 应用初始化 ===== */
+/* ===== 访问门（邀请码口令 + 身份选择） =====
+   打开页面先验证团队邀请码，再选择自己的身份进入；
+   通过后记住本浏览器，下次免验证（换身份可用顶栏用户切换）。
+
+   ⚠️ 开源版说明：邀请码不再硬编码。首次使用时由第一个打开页面的人设置，
+   保存在自己的 Supabase 数据里，团队成员凭此口令进入。 */
+const AuthGate = {
+  CODE_KEY: 'teamflow_access_code',   // 邀请码保存在云端数据里（团队共享）
+  KEY: 'teamflow_access_ok',
+
+  // 读取当前生效的邀请码（来自 Store 数据，随云端同步共享给全团队）
+  accessCode() {
+    try { return (Store.data && Store.data.meta && Store.data.meta.accessCode) || ''; } catch (e) { return ''; }
+  },
+
+  passed() {
+    try { return localStorage.getItem(this.KEY) === '1'; } catch (e) { return false; }
+  },
+
+  show(onPass) {
+    const overlay = Utils.el('div', { className: 'auth-gate' });
+    const card = Utils.el('div', { className: 'auth-card' });
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+
+    const hasCode = !!this.accessCode();
+
+    const step2 = this.renderIdentityStep(onPass, overlay);
+
+    let step1;
+    if (hasCode) {
+      // 已有邀请码：老成员输入口令进入
+      const tryCode = (input, errEl) => {
+        if (input.value.trim() === this.accessCode()) {
+          step1.style.display = 'none';
+          step2.style.display = 'block';
+        } else {
+          errEl.textContent = '邀请码不正确，请向团队管理员索取';
+          card.classList.remove('shake');
+          void card.offsetWidth; // 重置动画
+          card.classList.add('shake');
+          input.select();
+        }
+      };
+      const errEl = Utils.el('div', { className: 'auth-err' });
+      const input = Utils.el('input', {
+        className: 'auth-input', type: 'password',
+        placeholder: '请输入团队邀请码', autocomplete: 'off',
+      });
+      const submit = () => tryCode(input, errEl);
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+      const btn = Utils.el('button', { className: 'btn btn-primary auth-btn', textContent: '进入工作台' });
+      btn.addEventListener('click', submit);
+      step1 = Utils.el('div', { className: 'auth-step' }, [
+        Utils.el('div', { className: 'auth-logo', textContent: '🌸' }),
+        Utils.el('div', { className: 'auth-title', textContent: '团队工作台' }),
+        Utils.el('div', { className: 'auth-sub', textContent: '本工具仅限团队内部使用' }),
+        input, btn, errEl,
+      ]);
+      setTimeout(() => input.focus(), 100);
+    } else {
+      // 首次使用：设置团队邀请码（第一个打开的人即管理员）
+      const errEl = Utils.el('div', { className: 'auth-err' });
+      const input1 = Utils.el('input', {
+        className: 'auth-input', type: 'password',
+        placeholder: '设置团队邀请码（至少 4 位）', autocomplete: 'off',
+      });
+      const input2 = Utils.el('input', {
+        className: 'auth-input', type: 'password',
+        placeholder: '再输入一次确认', autocomplete: 'off',
+      });
+      const submit = () => {
+        const code = input1.value.trim();
+        if (code.length < 4) { errEl.textContent = '邀请码至少 4 位'; return; }
+        if (code !== input2.value.trim()) { errEl.textContent = '两次输入不一致'; return; }
+        // 写入 Store.meta 并立即上云，团队成员凭此口令进入
+        if (!Store.data.meta) Store.data.meta = {};
+        Store.data.meta.accessCode = code;
+        Store.save();
+        CloudSync.pushNow();
+        Utils.showToast(`邀请码已设置，请告知团队成员`, 'success');
+        step1.style.display = 'none';
+        step2.style.display = 'block';
+      };
+      input2.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+      const btn = Utils.el('button', { className: 'btn btn-primary auth-btn', textContent: '保存并进入' });
+      btn.addEventListener('click', submit);
+      step1 = Utils.el('div', { className: 'auth-step' }, [
+        Utils.el('div', { className: 'auth-logo', textContent: '🌸' }),
+        Utils.el('div', { className: 'auth-title', textContent: '欢迎使用团队工作台' }),
+        Utils.el('div', { className: 'auth-sub', textContent: '首次使用：请设置一个团队邀请码，成员凭此进入' }),
+        input1, input2, btn, errEl,
+      ]);
+      setTimeout(() => input1.focus(), 100);
+    }
+
+    card.appendChild(step1);
+    card.appendChild(step2);
+  },
+
+  // ---- 第二步：选择身份 ----
+  renderIdentityStep(onPass, overlay) {
+    const grid = Utils.el('div', { className: 'auth-user-grid' });
+    Store.getUsers().forEach(u => {
+      const chip = Utils.el('div', { className: 'auth-user-chip' }, [
+        Utils.el('div', { className: 'auth-user-avatar', textContent: u.avatar || '👤' }),
+        Utils.el('div', { className: 'auth-user-name', textContent: u.name }),
+        Utils.el('div', { className: 'auth-user-role', textContent: u.role || '' }),
+      ]);
+      chip.addEventListener('click', () => {
+        try { localStorage.setItem(this.KEY, '1'); } catch (e) {}
+        Store.setCurrentUser(u.id);
+        const sel = document.getElementById('currentUserSelect');
+        if (sel) sel.value = u.id;
+        overlay.remove();
+        Utils.showToast(`欢迎，${u.name} 🌸`, 'success');
+        if (onPass) onPass();
+      });
+      grid.appendChild(chip);
+    });
+    return Utils.el('div', { className: 'auth-step', style: { display: 'none' } }, [
+      Utils.el('div', { className: 'auth-title', textContent: '你是谁？' }),
+      Utils.el('div', { className: 'auth-sub', textContent: '选择你的身份进入工作台' }),
+      grid,
+    ]);
+  },
+};
+
+const App = {
+  init() {
+    Store.load();
+
+    // 侧边栏导航
+    document.querySelectorAll('.nav-item').forEach(item => {
+      item.addEventListener('click', () => {
+        document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+        item.classList.add('active');
+        Views.currentView = item.dataset.view;
+        Views.statusFilter = 'all';
+        Views.render();
+      });
+    });
+
+    // 用户切换
+    document.getElementById('currentUserSelect').addEventListener('change', (e) => {
+      Store.setCurrentUser(e.target.value);
+      const user = Store.getCurrentUser();
+      Utils.showToast(`已切换到 ${user.name}`, 'info');
+    });
+
+    // 新建剧集
+    document.getElementById('addEpisodeBtn').addEventListener('click', () => {
+      Modals.showEpisodeEditor();
+    });
+
+    // 云端数据库设置（开源版：连接自己的 Supabase）
+    const cloudConfigBtn = document.getElementById('cloudConfigBtn');
+    if (cloudConfigBtn) {
+      cloudConfigBtn.addEventListener('click', () => Modals.showCloudConfig());
+    }
+
+    // 回到今天
+    document.getElementById('todayBtn').addEventListener('click', () => {
+      Views.calendarDate = new Date();
+      Views.currentView = 'schedule';
+      document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+      document.querySelector('.nav-item[data-view="schedule"]').classList.add('active');
+      Views.render();
+      Utils.showToast('已回到今天', 'info');
+    });
+
+    // 移动端汉堡菜单：点击打开抽屉
+    const menuToggle = document.getElementById('menuToggle');
+    const sidebar = document.getElementById('sidebar');
+    const sidebarOverlay = document.getElementById('sidebarOverlay');
+    if (menuToggle && sidebar && sidebarOverlay) {
+      const openSidebar = () => { sidebar.classList.add('open'); sidebarOverlay.classList.add('show'); };
+      const closeSidebar = () => { sidebar.classList.remove('open'); sidebarOverlay.classList.remove('show'); };
+      menuToggle.addEventListener('click', () => {
+        if (sidebar.classList.contains('open')) closeSidebar(); else openSidebar();
+      });
+      sidebarOverlay.addEventListener('click', closeSidebar);
+      // 点击抽屉内的导航项 / 项目筛选后自动关抽屉（移动端体验）
+      sidebar.addEventListener('click', (e) => {
+        const t = e.target.closest('.nav-item, .project-filter, .calendar-filter, #currentUserSelect');
+        if (t) setTimeout(closeSidebar, 200);
+      });
+      // 窗口变宽到桌面端时强制关抽屉（避免 layout 切回桌面时残留 .open 类）
+      window.addEventListener('resize', () => {
+        if (window.innerWidth > 768) closeSidebar();
+      });
+      // ESC 关闭抽屉
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && sidebar.classList.contains('open')) closeSidebar();
+      });
+    }
+
+    // 初始渲染（登录门通过前被遮罩盖住，不暴露数据）
+    Views.render();
+
+    // 口令通过后才启动云端同步与欢迎提示
+    const startAfterLogin = () => {
+      CloudSync.init(() => {
+        Views.render();
+        const sel = document.getElementById('currentUserSelect');
+        if (sel && Store.data.currentUser) sel.value = Store.data.currentUser;
+      });
+
+      setTimeout(() => {
+        const conflicts = Conflict.detectAll();
+        if (conflicts.length > 0) {
+          Utils.showToast(`检测到 ${conflicts.length} 处日程冲突，请查看`, 'warning');
+        }
+      }, 500);
+    };
+
+    if (AuthGate.passed()) {
+      startAfterLogin();
+    } else {
+      AuthGate.show(startAfterLogin);
+    }
+  },
+};
+
+// 启动应用
+document.addEventListener('DOMContentLoaded', () => App.init());
