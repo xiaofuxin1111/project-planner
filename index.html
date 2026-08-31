@@ -32,6 +32,11 @@
           <span class="nav-icon">📈</span>
           <span class="nav-label">数据分析</span>
         </a>
+        <!-- 小福馨专属：小时级日程模块 默认隐藏，由 App.init 根据 currentUser 切换 -->
+        <a class="nav-item" id="hourlyNavItem" data-view="hourly" title="小时级日程（小福馨）" style="display:none">
+          <span class="nav-icon">⏰</span>
+          <span class="nav-label">日程（小时）</span>
+        </a>
       </nav>
 
       <div class="sidebar-section project-list-section">
@@ -51,6 +56,7 @@
             <select id="currentUserSelect"></select>
           </div>
         </div>
+        <button class="btn-members-edit" id="membersEditBtn" title="编辑所有成员的名字 / 角色 / 头像">✎ 编辑成员</button>
       </div>
     </aside>
 

@@ -1,0 +1,1710 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>小福馨日程 · Demo</title>
+  <style>
+    /* ============================================
+       设计变量（与 TeamFlow 主项目协调）
+       ============================================ */
+    :root {
+      /* 中性色 */
+      --bg-page: #FAFAF8;
+      --bg-card: #FFFFFF;
+      --bg-soft: #F5F3F0;
+      --bg-hover: #F0EEEB;
+      --border: #E8E5E0;
+      --border-light: #F0EEEB;
+
+      /* 文字 */
+      --text-1: #1C1C1E;
+      --text-2: #6B6B70;
+      --text-3: #9B9BA0;
+      --inverse: #FFFFFF;
+
+      /* 强调 */
+      --accent: #88B4D4;          /* 天空蓝 - 默认调度色 */
+      --accent-deep: #5C8FB6;
+      --independent: #A998C9;     /* 薰衣草紫 - 独立任务 */
+      --independent-deep: #8775B0;
+      --container-1: #7EC4A8;     /* 薄荷绿 - 部署项目 */
+      --container-2: #E8929F;     /* 玫瑰粉 - 写脚本 */
+      --container-3: #E5C088;     /* 琥珀金 - 孵化 */
+      --conflict: #E57373;        /* 珊瑚红 - 冲突 */
+      --warning: #FFB74D;         /* 琥珀橙 - 预警 */
+
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+
+      --shadow-sm: 0 1px 2px rgba(0,0,0,0.04);
+      --shadow-md: 0 2px 8px rgba(0,0,0,0.06);
+      --shadow-lg: 0 12px 40px rgba(0,0,0,0.10);
+
+      --hour-height: 56px;
+      --hour-label-w: 64px;
+      --container-w: 320px;
+    }
+
+    /* ============================================
+       Reset & 基础
+       ============================================ */
+    *,*::before,*::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      color: var(--text-1);
+      background: var(--bg-page);
+      -webkit-font-smoothing: antialiased;
+    }
+    button { font-family: inherit; cursor: pointer; border: none; background: none; color: inherit; }
+    input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
+
+    /* ============================================
+       布局：页面壳
+       ============================================ */
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      background: var(--bg-page);
+    }
+
+    /* 预警横幅 */
+    .alert-banner {
+      background: linear-gradient(180deg, #FFE0B2 0%, #FFD180 100%);
+      color: #6D4C00;
+      padding: 10px 24px;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 1px solid #FFB74D;
+      flex-shrink: 0;
+    }
+    .alert-banner[hidden] { display: none; }
+    .alert-banner .ic { font-size: 18px; }
+    .alert-banner .detail { color: #8C6D00; font-size: 12px; margin-left: auto; }
+
+    /* 顶部栏 */
+    .topbar {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 12px 24px;
+      height: 60px;
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .topbar .brand { display: flex; align-items: center; gap: 10px; }
+    .topbar .brand-mark {
+      width: 32px; height: 32px; border-radius: 8px;
+      background: linear-gradient(135deg, #88B4D4, #A998C9);
+      display: flex; align-items: center; justify-content: center;
+      color: #fff; font-size: 16px;
+    }
+    .topbar .brand-title { font-size: 15px; font-weight: 600; letter-spacing: 0.2px; }
+    .topbar .brand-sub { font-size: 11px; color: var(--text-3); }
+
+    .topbar .spacer { flex: 1; }
+
+    .date-nav {
+      display: flex; align-items: center; gap: 4px;
+      background: var(--bg-soft);
+      border-radius: 999px;
+      padding: 4px;
+    }
+    .date-nav button {
+      width: 28px; height: 28px;
+      border-radius: 999px;
+      color: var(--text-2);
+      font-size: 14px;
+      display: flex; align-items: center; justify-content: center;
+      transition: background 0.15s;
+    }
+    .date-nav button:hover { background: var(--bg-hover); }
+    .date-nav .date-label {
+      padding: 0 12px;
+      font-size: 13px; font-weight: 500;
+      color: var(--text-1);
+      min-width: 110px; text-align: center;
+    }
+
+    .topbar-actions { display: flex; align-items: center; gap: 8px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 8px;
+      font-size: 13px; font-weight: 500;
+      transition: all 0.15s;
+      border: 1px solid transparent;
+    }
+    .btn-primary { background: var(--text-1); color: var(--inverse); }
+    .btn-primary:hover { background: #000; }
+    .btn-ghost {
+      background: var(--bg-card);
+      color: var(--text-1);
+      border-color: var(--border);
+    }
+    .btn-ghost:hover { background: var(--bg-soft); }
+    .btn-danger { background: var(--conflict); color: var(--inverse); }
+    .btn-danger:hover { background: #D85959; }
+    .btn[disabled] { opacity: 0.4; cursor: not-allowed; }
+
+    /* ============================================
+       主区域：左容器 + 右时间轴
+       ============================================ */
+    .main {
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    /* 左侧容器列表 */
+    .containers {
+      width: var(--container-w);
+      border-right: 1px solid var(--border);
+      background: var(--bg-card);
+      overflow-y: auto;
+      padding: 16px 14px 24px;
+      flex-shrink: 0;
+    }
+    .containers h3 {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-3);
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      padding: 4px 6px 10px;
+    }
+
+    .group { margin-bottom: 14px; }
+    .group-head {
+      display: flex; align-items: center; gap: 6px;
+      padding: 4px 6px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .group-head:hover { background: var(--bg-soft); border-radius: 6px; }
+    .group-head .chevron {
+      width: 12px; transition: transform 0.15s;
+      color: var(--text-3); font-size: 10px;
+    }
+    .group.collapsed .chevron { transform: rotate(-90deg); }
+    .group.collapsed .group-body { display: none; }
+    .group-head .group-title {
+      font-size: 12px; font-weight: 600; color: var(--text-2);
+      letter-spacing: 0.5px;
+      flex: 1;
+    }
+    .group-head .group-count {
+      font-size: 11px; color: var(--text-3);
+      background: var(--bg-soft);
+      border-radius: 999px;
+      padding: 1px 8px;
+    }
+
+    .group-body { padding: 6px 0 0; }
+
+    /* 容器卡片 */
+    .container {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      cursor: grab;
+      transition: all 0.15s;
+      position: relative;
+    }
+    .container:hover { border-color: var(--accent-deep); box-shadow: var(--shadow-sm); }
+    .container:active { cursor: grabbing; }
+    .container.dragging { opacity: 0.5; }
+
+    .container .stripe {
+      position: absolute; left: 0; top: 10px; bottom: 10px;
+      width: 3px; border-radius: 0 3px 3px 0;
+    }
+    .container[data-color="1"] .stripe { background: var(--container-1); }
+    .container[data-color="2"] .stripe { background: var(--container-2); }
+    .container[data-color="3"] .stripe { background: var(--container-3); }
+
+    .container .c-name {
+      font-size: 13px; font-weight: 500; color: var(--text-1);
+      margin-bottom: 6px; padding-left: 8px;
+      word-break: break-all;
+    }
+    .container .c-meta {
+      display: flex; align-items: center; gap: 8px;
+      font-size: 11px; color: var(--text-3);
+      padding-left: 8px;
+      flex-wrap: wrap;
+    }
+    .container .c-meta .pill {
+      display: inline-flex; align-items: center; gap: 3px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--bg-soft);
+    }
+    .container .c-progress {
+      height: 4px; border-radius: 999px;
+      background: var(--bg-soft);
+      margin: 8px 0 8px 8px;
+      overflow: hidden;
+    }
+    .container .c-progress .bar {
+      height: 100%; border-radius: 999px;
+      background: var(--container-1);
+      transition: width 0.3s;
+    }
+    .container[data-status="split"] .c-progress .bar { background: var(--container-1); }
+    .container[data-status="partial"] .c-progress .bar { background: var(--container-1); }
+    .container[data-status="pending"] .c-progress .bar { background: var(--text-3); }
+
+    .container .c-actions {
+      display: flex; gap: 6px;
+      padding-left: 8px; margin-top: 4px;
+    }
+    .container .c-actions .btn {
+      height: 26px;
+      padding: 0 10px;
+      font-size: 12px;
+      flex: 1;
+      justify-content: center;
+    }
+
+    .container .c-status-mark {
+      position: absolute;
+      top: 8px; right: 8px;
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-weight: 500;
+    }
+    .container[data-status="pending"] .c-status-mark {
+      background: #F5F3F0; color: var(--text-3);
+    }
+    .container[data-status="partial"] .c-status-mark {
+      background: #E3F2FD; color: #1976D2;
+    }
+    .container[data-status="split"] .c-status-mark {
+      background: #E8F5E9; color: #388E3C;
+    }
+
+    /* 空状态 */
+    .empty-tip {
+      padding: 20px 8px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-3);
+    }
+
+    /* ============================================
+       右侧时间轴
+       ============================================ */
+    .timeline-area {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .timeline-head {
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-card);
+      display: flex; align-items: center; gap: 12px;
+    }
+    .timeline-head .day-title {
+      font-size: 17px; font-weight: 600;
+    }
+    .timeline-head .day-meta {
+      font-size: 12px; color: var(--text-3);
+    }
+    .timeline-head .empty-stat {
+      font-size: 12px; color: var(--text-3);
+      margin-left: auto;
+    }
+
+    .timeline-wrap {
+      flex: 1;
+      overflow-y: auto;
+      background: var(--bg-page);
+      position: relative;
+    }
+
+    .timeline-grid {
+      position: relative;
+      padding: 12px 24px 32px;
+    }
+
+    .hour-row {
+      display: flex;
+      align-items: stretch;
+      height: var(--hour-height);
+      border-bottom: 1px solid var(--border-light);
+      position: relative;
+    }
+    .hour-row:last-of-type { border-bottom: 1px dashed var(--border); }
+    .hour-label {
+      width: var(--hour-label-w);
+      font-size: 11px;
+      color: var(--text-3);
+      padding-top: 6px;
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .hour-cell {
+      flex: 1;
+      position: relative;
+      border-left: 1px solid var(--border-light);
+      transition: background 0.1s;
+    }
+    .hour-cell.drop-hover {
+      background: rgba(136, 180, 212, 0.12);
+    }
+    .hour-now-line {
+      position: absolute;
+      left: var(--hour-label-w);
+      right: 0;
+      height: 0;
+      border-top: 2px solid var(--conflict);
+      z-index: 4;
+      pointer-events: none;
+    }
+    .hour-now-line::before {
+      content: '';
+      position: absolute; left: -4px; top: -4px;
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--conflict);
+    }
+
+    /* 时间块 */
+    .task-block {
+      position: absolute;
+      left: calc(var(--hour-label-w) + 8px);
+      right: 24px;
+      background: var(--bg-card);
+      border: 1px solid var(--accent-deep);
+      border-left: 4px solid var(--accent);
+      border-radius: 8px;
+      padding: 8px 12px;
+      cursor: pointer;
+      box-shadow: var(--shadow-sm);
+      z-index: 3;
+      transition: all 0.15s;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .task-block:hover {
+      box-shadow: var(--shadow-md);
+      transform: translateY(-1px);
+    }
+    .task-block.independent {
+      border-color: var(--independent-deep);
+      border-left-color: var(--independent);
+      background: linear-gradient(180deg, #FFFFFF 0%, #FBFAFD 100%);
+    }
+    .task-block.done {
+      opacity: 0.5;
+      text-decoration: line-through;
+    }
+    .task-block.conflict {
+      border-color: var(--conflict);
+      border-left-color: var(--conflict);
+      background: linear-gradient(180deg, #FFEBEE 0%, #FFFFFF 100%);
+      animation: shake 0.3s ease;
+    }
+
+    .task-block .name {
+      font-size: 13px; font-weight: 500;
+      color: var(--text-1);
+      line-height: 1.3;
+    }
+    .task-block .time {
+      font-size: 11px;
+      color: var(--text-2);
+      font-variant-numeric: tabular-nums;
+    }
+    .task-block.done .name,
+    .task-block.done .time { color: var(--text-3); }
+
+    @keyframes shake {
+      0% { transform: translateX(0); }
+      25% { transform: translateX(-3px); }
+      50% { transform: translateX(3px); }
+      75% { transform: translateX(-2px); }
+      100% { transform: translateX(0); }
+    }
+
+    /* 当 19:00 截止线 */
+    .eod-line {
+      position: relative;
+      left: var(--hour-label-w);
+      right: 0;
+      margin-top: -8px;
+      padding: 0 24px 0 0;
+      font-size: 11px;
+      color: var(--text-3);
+      background: linear-gradient(180deg, transparent, var(--bg-page));
+      text-align: right;
+    }
+    .eod-line .badge {
+      display: inline-block;
+      padding: 2px 10px;
+      background: var(--bg-soft);
+      border-radius: 999px;
+      margin-top: -10px;
+    }
+
+    /* ============================================
+       弹窗
+       ============================================ */
+    .modal-mask {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.32);
+      z-index: 100;
+      display: flex; align-items: center; justify-content: center;
+      animation: fadeIn 0.15s ease;
+    }
+    @keyframes fadeIn { from{opacity:0} to{opacity:1} }
+
+    .modal {
+      background: var(--bg-card);
+      border-radius: 14px;
+      width: 460px;
+      max-width: calc(100vw - 32px);
+      max-height: calc(100vh - 80px);
+      overflow: auto;
+      box-shadow: var(--shadow-lg);
+      animation: pop 0.18s ease;
+    }
+    @keyframes pop { from{transform: scale(0.96); opacity:0} to{transform: scale(1); opacity:1} }
+
+    .modal-head {
+      padding: 18px 20px 4px;
+    }
+    .modal-head .title { font-size: 16px; font-weight: 600; }
+    .modal-head .subtitle { font-size: 12px; color: var(--text-3); margin-top: 4px; }
+
+    .modal-body { padding: 16px 20px; }
+
+    .field { margin-bottom: 16px; }
+    .field label {
+      display: block; font-size: 12px; color: var(--text-2);
+      margin-bottom: 6px; font-weight: 500;
+    }
+    .field input[type="text"],
+    .field input[type="date"] {
+      width: 100%; height: 36px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0 10px;
+      background: var(--bg-card);
+      transition: all 0.15s;
+    }
+    .field input:focus { outline: none; border-color: var(--accent-deep); box-shadow: 0 0 0 3px rgba(136,180,212,0.18); }
+
+    .hours-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .hour-pill {
+      height: 40px;
+      display: flex; align-items: center; justify-content: center;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+      background: var(--bg-card);
+      transition: all 0.15s;
+      user-select: none;
+      font-variant-numeric: tabular-nums;
+    }
+    .hour-pill:hover { border-color: var(--accent-deep); }
+    .hour-pill.selected {
+      background: var(--accent-deep);
+      color: var(--inverse);
+      border-color: var(--accent-deep);
+    }
+    .hour-pill[disabled] {
+      opacity: 0.35; cursor: not-allowed;
+      background: var(--bg-soft);
+    }
+
+    .modal-stats {
+      background: var(--bg-soft);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      color: var(--text-2);
+      display: flex; justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .modal-stats .num { color: var(--text-1); font-weight: 600; font-variant-numeric: tabular-nums; }
+    .modal-stats .remain.warn { color: var(--conflict); }
+
+    .modal-foot {
+      padding: 12px 20px 16px;
+      display: flex; justify-content: flex-end; gap: 8px;
+      border-top: 1px solid var(--border-light);
+    }
+
+    /* 下班确认弹窗 */
+    .eod-list { max-height: 400px; overflow-y: auto; }
+    .eod-item {
+      display: flex; align-items: center; gap: 12px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      margin-bottom: 6px;
+      background: var(--bg-soft);
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .eod-item:hover { background: var(--bg-hover); }
+    .eod-item .check {
+      width: 22px; height: 22px;
+      border: 1.5px solid var(--border);
+      border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--bg-card);
+      flex-shrink: 0;
+      transition: all 0.15s;
+    }
+    .eod-item.done .check {
+      background: var(--accent-deep);
+      border-color: var(--accent-deep);
+      color: var(--inverse);
+    }
+    .eod-item .info { flex: 1; min-width: 0; }
+    .eod-item .name { font-size: 13px; font-weight: 500; line-height: 1.3; word-break: break-all; }
+    .eod-item .desc { font-size: 11px; color: var(--text-3); margin-top: 2px; }
+    .eod-item .delay-info {
+      font-size: 11px;
+      color: var(--warning);
+      margin-top: 4px;
+      background: rgba(255,183,77,0.15);
+      padding: 2px 8px;
+      border-radius: 4px;
+      display: inline-block;
+    }
+    .eod-item .time-pill {
+      font-size: 11px; color: var(--text-3);
+      font-variant-numeric: tabular-nums;
+      background: var(--bg-card);
+      padding: 4px 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    .eod-summary {
+      padding: 12px 14px;
+      background: var(--bg-soft);
+      border-radius: 8px;
+      font-size: 12px;
+      color: var(--text-2);
+      margin-bottom: 10px;
+    }
+    .eod-summary .row { display: flex; justify-content: space-between; margin-bottom: 4px; }
+    .eod-summary .row:last-child { margin-bottom: 0; }
+    .eod-summary .num { font-weight: 600; color: var(--text-1); font-variant-numeric: tabular-nums; }
+    .eod-summary .warn { color: var(--conflict); }
+
+    /* 自定义滚动条 */
+    .containers::-webkit-scrollbar,
+    .timeline-wrap::-webkit-scrollbar,
+    .modal::-webkit-scrollbar,
+    .eod-list::-webkit-scrollbar { width: 8px; }
+    .containers::-webkit-scrollbar-thumb,
+    .timeline-wrap::-webkit-scrollbar-thumb,
+    .modal::-webkit-scrollbar-thumb,
+    .eod-list::-webkit-scrollbar-thumb {
+      background: #DAD7D2; border-radius: 4px;
+    }
+    .containers::-webkit-scrollbar-thumb:hover,
+    .timeline-wrap::-webkit-scrollbar-thumb:hover,
+    .modal::-webkit-scrollbar-thumb:hover,
+    .eod-list::-webkit-scrollbar-thumb:hover { background: #B8B5B0; }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 预警横幅 -->
+    <div class="alert-banner" id="alertBanner" hidden>
+      <span class="ic">⚠️</span>
+      <span id="alertText"></span>
+      <span class="detail" id="alertDetail"></span>
+    </div>
+
+    <!-- 顶部栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">⏰</div>
+        <div>
+          <div class="brand-title">小福馨日程</div>
+          <div class="brand-sub">小时级日程管理 · Demo</div>
+        </div>
+      </div>
+      <div class="spacer"></div>
+      <div class="date-nav">
+        <button id="prevDayBtn" title="前一天">‹</button>
+        <div class="date-label" id="dateLabel">8月30日 周日</div>
+        <button id="nextDayBtn" title="后一天">›</button>
+        <button id="todayBtn" title="回到今天" style="margin-left:4px">📍 今天</button>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-ghost" id="addTaskBtn">+ 添加任务</button>
+        <button class="btn btn-primary" id="eodBtn">🌙 下班确认</button>
+      </div>
+    </header>
+
+    <!-- 主区域 -->
+    <main class="main">
+      <!-- 左侧：待拆解任务容器 -->
+      <aside class="containers">
+        <h3>待拆解任务容器</h3>
+        <div id="containerGroups"></div>
+      </aside>
+
+      <!-- 右侧：时间轴 -->
+      <section class="timeline-area">
+        <div class="timeline-head">
+          <div>
+            <div class="day-title" id="dayTitle">8月30日</div>
+            <div class="day-meta" id="dayMeta">周日 · 2026</div>
+          </div>
+          <div class="empty-stat" id="emptyStat"></div>
+        </div>
+        <div class="timeline-wrap" id="timelineWrap">
+          <div class="timeline-grid" id="timelineGrid"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 弹窗挂载点 -->
+  <div id="modalRoot"></div>
+
+  <script>
+    /* ============================================
+       工具函数
+       ============================================ */
+    const $ = (s, p) => (p || document).querySelector(s);
+    const $$ = (s, p) => Array.from((p || document).querySelectorAll(s));
+    const uid = () => 'id_' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36);
+
+    const HOUR_START = 10;
+    const HOUR_END = 18;          // 可排时段（10-19 共 9 小时）
+    const EOD_HOUR = 19;          // 下班时间
+
+    function fmtDate(d) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+    function parseDate(s) { return new Date(s + 'T00:00:00'); }
+    function addDays(s, n) {
+      const d = parseDate(s);
+      d.setDate(d.getDate() + n);
+      return fmtDate(d);
+    }
+    function dateLabel(s) {
+      const d = parseDate(s);
+      const w = ['日','一','二','三','四','五','六'][d.getDay()];
+      return `${d.getMonth() + 1}月${d.getDate()}日 周${w}`;
+    }
+    function dateLabelShort(s) {
+      const d = parseDate(s);
+      return `${d.getMonth() + 1}月${d.getDate()}日`;
+    }
+    function daysUntil(s) {
+      const today = fmtDate(new Date());
+      const a = parseDate(today), b = parseDate(s);
+      return Math.round((b - a) / (86400000));
+    }
+
+    /* ============================================
+       默认演示数据（按需求规格文档·六）
+       ============================================ */
+    function defaultState() {
+      return {
+        viewDate: '2026-08-30',
+        containers: [
+          {
+            id: 'c1', name: '小福馨IP-部署项目-定选题',
+            projectDeadline: '2026-08-31', totalHours: 10,
+            status: 'partial', splitHours: [{ date: '2026-08-30', hours: [10,11,12] }],
+          },
+          {
+            id: 'c2', name: '小福馨IP-部署项目-写脚本',
+            projectDeadline: '2026-09-02', totalHours: 8,
+            status: 'pending', splitHours: [],
+          },
+          {
+            id: 'c3', name: '孵化博主-账号A-改稿',
+            projectDeadline: '2026-09-01', totalHours: 3,
+            status: 'pending', splitHours: [],
+          },
+        ],
+        scheduledTasks: [
+          { id: 't1', containerId: null, name: '临时会议', projectDeadline: null, date: '2026-08-30', startHour: 10, endHour: 12, status: 'todo', isIndependent: true },
+          { id: 't2', containerId: null, name: '突发：紧急改稿', projectDeadline: null, date: '2026-08-30', startHour: 14, endHour: 16, status: 'todo', isIndependent: true },
+          { id: 't3', containerId: 'c1', name: '定选题', projectDeadline: '2026-08-31', date: '2026-08-30', startHour: 10, endHour: 13, status: 'todo', isIndependent: false },
+        ],
+      };
+    }
+
+    const STORAGE_KEY = 'xfx-schedule-demo-v1';
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) return JSON.parse(raw);
+      } catch(e) {}
+      return defaultState();
+    }
+    function saveState() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch(e) {}
+    }
+
+    let state = loadState();
+
+    /* ============================================
+       数据派生：每容器已拆/剩余小时
+       ============================================ */
+    function containerSplits(c) {
+      return (c.splitHours || []).reduce((sum, s) => sum + s.hours.length, 0);
+    }
+    function containerRemaining(c) { return Math.max(0, c.totalHours - containerSplits(c)); }
+    function refreshContainerStatuses() {
+      state.containers.forEach(c => {
+        const split = containerSplits(c);
+        if (split === 0) c.status = 'pending';
+        else if (split >= c.totalHours) c.status = 'split';
+        else c.status = 'partial';
+      });
+    }
+
+    /* ============================================
+       业务线分类
+       ============================================ */
+    function groupKey(name) {
+      if (name.startsWith('小福馨IP')) return '小福馨 IP';
+      if (name.startsWith('孵化博主')) return '孵化博主';
+      if (name.startsWith('写书') || name.startsWith('书籍')) return '写书';
+      return '其他';
+    }
+    function containerColor(name) {
+      if (name.startsWith('小福馨IP')) return '1';
+      if (name.startsWith('孵化博主')) return '3';
+      if (name.startsWith('写书') || name.startsWith('书籍')) return '2';
+      return '1';
+    }
+
+    /* ============================================
+       冲突检测（严格：同小时内有重叠即冲突）
+       ============================================ */
+    function calcConflicts(date) {
+      const tasks = state.scheduledTasks.filter(t => t.date === date);
+      const conflictTaskIds = new Set();
+      for (let i = 0; i < tasks.length; i++) {
+        for (let j = i + 1; j < tasks.length; j++) {
+          const A = tasks[i], B = tasks[j];
+          if (A.endHour <= B.startHour || B.endHour <= A.startHour) continue;
+          // 至少 1 小时重叠
+          const overlap = Math.min(A.endHour, B.endHour) - Math.max(A.startHour, B.startHour);
+          if (overlap > 0) {
+            conflictTaskIds.add(A.id);
+            conflictTaskIds.add(B.id);
+          }
+        }
+      }
+      return conflictTaskIds;
+    }
+
+    /* ============================================
+       项目预警：顺延后预计完成日期 > 项目截止日期
+       ============================================ */
+    function calcProjectWarnings() {
+      const warnings = [];
+      state.containers.forEach(c => {
+        if (!c.projectDeadline) return;
+        const tasks = state.scheduledTasks.filter(t => t.containerId === c.id);
+        if (tasks.length === 0) {
+          // 没拆但有截止日期 —— 已逾期
+          if (daysUntil(c.projectDeadline) <= 0) {
+            warnings.push({ container: c, reason: '未排任何时段，截止日临近' });
+          }
+          return;
+        }
+        // 最晚结束的任务日期 + 1 ≈ 预计完成日
+        const latest = tasks.reduce((m, t) => Math.max(m, parseDate(t.date).getTime()), 0);
+        const lastDate = fmtDate(new Date(latest));
+        if (lastDate > c.projectDeadline) {
+          warnings.push({ container: c, lastDate });
+        }
+      });
+      return warnings;
+    }
+
+    /* ============================================
+       渲染：左侧容器列表
+       ============================================ */
+    function renderContainers() {
+      const root = $('#containerGroups');
+      refreshContainerStatuses();
+
+      // 按业务线分组
+      const groups = {};
+      state.containers.forEach(c => {
+        const k = groupKey(c.name);
+        (groups[k] = groups[k] || []).push(c);
+      });
+
+      const order = ['小福馨 IP', '孵化博主', '写书', '其他'];
+      const html = order.filter(g => groups[g] && groups[g].length).map(g => {
+        const items = groups[g];
+        return `
+          <div class="group" data-group="${g}">
+            <div class="group-head" onclick="toggleGroup('${g}')">
+              <span class="chevron">▼</span>
+              <span class="group-title">${g}</span>
+              <span class="group-count">${items.length}</span>
+            </div>
+            <div class="group-body">${items.map(containerCard).join('')}</div>
+          </div>
+        `;
+      }).join('');
+
+      root.innerHTML = html || `<div class="empty-tip">暂无待拆解任务</div>`;
+    }
+
+    function toggleGroup(g) {
+      const el = document.querySelector(`.group[data-group="${g}"]`);
+      if (el) el.classList.toggle('collapsed');
+    }
+
+    function containerCard(c) {
+      const split = containerSplits(c);
+      const remain = containerRemaining(c);
+      const days = daysUntil(c.projectDeadline);
+      const overdue = days < 0;
+      const progress = Math.min(100, (split / c.totalHours) * 100);
+      const color = containerColor(c.name);
+      const statusMark = { pending: '待拆解', partial: '拆解中', split: '已排完' }[c.status];
+      const deadlineLabel = overdue ? `⚠️ 逾期 ${-days} 天` : `${days} 天后截止`;
+
+      return `
+        <div class="container" data-color="${color}" data-status="${c.status}"
+             draggable="true"
+             ondragstart="onContainerDragStart(event, '${c.id}')"
+             ondragend="onContainerDragEnd(event)">
+          <div class="stripe"></div>
+          <div class="c-status-mark">${statusMark}</div>
+          <div class="c-name">${escapeHtml(c.name)}</div>
+          <div class="c-meta">
+            <span class="pill">📅 ${dateLabelShort(c.projectDeadline)}</span>
+            <span class="pill" style="color:${overdue ? 'var(--conflict)' : 'inherit'}">${deadlineLabel}</span>
+          </div>
+          <div class="c-progress"><div class="bar" style="width:${progress}%"></div></div>
+          <div class="c-meta" style="margin-top:-4px">
+            <span class="pill">⏱ ${split} / ${c.totalHours} h</span>
+            <span class="pill" style="color:${remain===0?'var(--container-1)':'var(--text-2)'}">剩 ${remain} h</span>
+          </div>
+          <div class="c-actions">
+            <button class="btn btn-ghost" onclick="openSplitModal('${c.id}')">拆解为小时</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, m => ({
+        '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+      })[m]);
+    }
+
+    /* ============================================
+       渲染：右侧时间轴
+       ============================================ */
+    function renderTimeline() {
+      const root = $('#timelineGrid');
+      const date = state.viewDate;
+      const tasks = state.scheduledTasks.filter(t => t.date === date);
+      const conflicts = calcConflicts(date);
+
+      // 9 行（10..18）
+      const rows = [];
+      for (let h = HOUR_START; h < HOUR_END + 1; h++) {
+        rows.push(`
+          <div class="hour-row">
+            <div class="hour-label">${String(h).padStart(2,'0')}:00</div>
+            <div class="hour-cell" data-hour="${h}"
+                 ondragover="onHourDragOver(event)" ondragleave="onHourDragLeave(event)"
+                 ondrop="onHourDrop(event, ${h})"></div>
+          </div>
+        `);
+      }
+      rows.push(`<div class="eod-line"><span class="badge">⏰ ${EOD_HOUR}:00 下班</span></div>`);
+
+      // 任务块
+      const blocks = tasks.map(t => {
+        const top = (t.startHour - HOUR_START) * 56;
+        const height = (t.endHour - t.startHour) * 56 - 4;
+        const isConflict = conflicts.has(t.id);
+        const classes = ['task-block'];
+        if (t.isIndependent) classes.push('independent');
+        if (t.status === 'done') classes.push('done');
+        if (isConflict) classes.push('conflict');
+        return `
+          <div class="${classes.join(' ')}"
+               style="top:${top + 4}px; height:${height}px"
+               onclick="onTaskClick(event, '${t.id}')"
+               title="点击查看/删除 · ${t.name}">
+            <div class="name">${escapeHtml(t.name)}</div>
+            <div class="time">${String(t.startHour).padStart(2,'0')}:00 — ${String(t.endHour).padStart(2,'0')}:00${t.isIndependent ? ' · 独立' : ''}</div>
+          </div>
+        `;
+      }).join('');
+
+      root.innerHTML = rows.join('') + blocks;
+
+      // 标题
+      const d = parseDate(date);
+      $('#dayTitle').textContent = dateLabelShort(date);
+      $('#dayMeta').textContent = `${['日','一','二','三','四','五','六'][d.getDay()]} · ${d.getFullYear()}`;
+      $('#dateLabel').textContent = dateLabel(date);
+
+      // 统计
+      const total = tasks.reduce((s, t) => s + (t.endHour - t.startHour), 0);
+      $('#emptyStat').textContent = tasks.length
+        ? `${tasks.length} 个任务 · 共 ${total} 小时${conflicts.size ? ' · ' + conflicts.size + ' 个冲突' : ''}`
+        : '今日尚无任务';
+    }
+
+    /* ============================================
+       拖拽：容器 → 时间轴 / 添加独立任务
+       ============================================ */
+    let dragContainerId = null;
+
+    function onContainerDragStart(e, cid) {
+      dragContainerId = cid;
+      e.target.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', cid);
+    }
+    function onContainerDragEnd(e) { e.target.classList.remove('dragging'); dragContainerId = null; }
+
+    function onHourDragOver(e) {
+      if (!dragContainerId) return;
+      e.preventDefault();
+      e.currentTarget.classList.add('drop-hover');
+    }
+    function onHourDragLeave(e) { e.currentTarget.classList.remove('drop-hover'); }
+    function onHourDrop(e, hour) {
+      e.preventDefault();
+      e.currentTarget.classList.remove('drop-hover');
+      if (dragContainerId) {
+        openSplitModal(dragContainerId, state.viewDate);
+      }
+    }
+
+    /* ============================================
+       任务块点击 → 删除确认
+       ============================================ */
+    function onTaskClick(e, id) {
+      e.stopPropagation();
+      openTaskEditModal(id);
+    }
+
+    /* ============================================
+       弹窗：编辑任务（二次编辑）
+       ============================================ */
+    function openTaskEditModal(id) {
+      const t = state.scheduledTasks.find(x => x.id === id);
+      if (!t) return;
+
+      const busyHoursOnDate = (date, excludeId) => {
+        const set = new Set();
+        state.scheduledTasks.forEach(o => {
+          if (o.id === excludeId) return;
+          if (o.date === date) for (let h = o.startHour; h < o.endHour; h++) set.add(h);
+        });
+        return set;
+      };
+
+      const container = t.containerId ? state.containers.find(c => c.id === t.containerId) : null;
+      const isIndependent = t.isIndependent;
+      const subtitle = isIndependent
+        ? '独立任务'
+        : `来自容器 · ${escapeHtml(container ? container.name : '')}`;
+
+      const modal = document.createElement('div');
+      modal.className = 'modal-mask';
+      modal.innerHTML = `
+        <div class="modal" onclick="event.stopPropagation()">
+          <div class="modal-head">
+            <div class="title">编辑任务</div>
+            <div class="subtitle">${subtitle}</div>
+          </div>
+          <div class="modal-body">
+            <div class="field">
+              <label>任务名称</label>
+              <input type="text" id="editName" value="${escapeHtml(t.name)}" maxlength="40">
+            </div>
+            <div class="field">
+              <label>日期</label>
+              <input type="date" id="editDate" value="${t.date}">
+            </div>
+            <div class="field">
+              <label>开始小时</label>
+              <select id="editStart"></select>
+            </div>
+            <div class="field">
+              <label>结束小时（超过 19:00 的部分自动处理）</label>
+              <select id="editEnd"></select>
+            </div>
+            <div class="field">
+              <label>状态</label>
+              <select id="editStatus">
+                <option value="todo">未完成</option>
+                <option value="done">已完成</option>
+              </select>
+            </div>
+            <div id="editWarn" style="font-size:11px;color:var(--conflict);margin-top:6px;display:none"></div>
+          </div>
+          <div class="modal-foot" style="justify-content:space-between">
+            <button class="btn btn-danger" id="editDelete">删除任务</button>
+            <div style="display:flex;gap:8px">
+              <button class="btn btn-ghost" id="editCancel">取消</button>
+              <button class="btn btn-primary" id="editSave">保存</button>
+            </div>
+          </div>
+        </div>
+      `;
+      modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
+      $('#modalRoot').appendChild(modal);
+
+      const selS = $('#editStart'), selE = $('#editEnd');
+      // 结束小时可选到 22，允许填「跨日」续接的预览
+      const END_MAX = EOD_HOUR + 3;
+      for (let h = HOUR_START; h <= END_MAX; h++) {
+        const o1 = document.createElement('option'); o1.value = h; o1.textContent = `${String(h).padStart(2,'0')}:00`;
+        const o2 = document.createElement('option'); o2.value = h; o2.textContent = `${String(h).padStart(2,'0')}:00`;
+        selS.appendChild(o1); selE.appendChild(o2);
+      }
+      // 若当前保存的 endHour>END_MAX，回写到最近上限
+      selS.value = t.startHour;
+      selE.value = Math.min(t.endHour, END_MAX);
+      $('#editStatus').value = t.status;
+
+      const updateWarn = () => {
+        const date = $('#editDate').value;
+        const sh = +selS.value, eh = +selE.value;
+        const warn = $('#editWarn');
+        if (!(sh < eh)) {
+          warn.textContent = '结束小时必须大于开始小时';
+          warn.style.display = 'block';
+          return;
+        }
+        const busy = busyHoursOnDate(date, t.id);
+        let conflict = false;
+        for (let h = sh; h < eh; h++) if (busy.has(h)) { conflict = true; break; }
+        if (conflict) {
+          warn.textContent = '⚠️ 与同日期其他任务存在重叠（允许保存，会标红提示）';
+        } else if (isIndependent && eh > EOD_HOUR) {
+          const overflow = eh - EOD_HOUR;
+          warn.textContent = `ℹ️ 超过 19:00 的 ${overflow} 小时会自动续接到 ${dateLabelShort(addDays(date, 1))} 10:00`;
+        } else if (!isIndependent && eh > EOD_HOUR) {
+          warn.textContent = 'ℹ️ 容器任务超过 19:00 的部分会被截断丢弃（容器按天排）';
+        } else {
+          warn.textContent = '';
+        }
+        warn.style.display = warn.textContent ? 'block' : 'none';
+      };
+      selS.onchange = updateWarn;
+      selE.onchange = updateWarn;
+      $('#editDate').onchange = updateWarn;
+      updateWarn();
+
+      $('#editCancel').onclick = closeModal;
+      $('#editDelete').onclick = () => {
+        openConfirmModal('删除任务', `确定删除「${t.name}」吗？此操作不可撤销。`, () => {
+          state.scheduledTasks = state.scheduledTasks.filter(x => x.id !== id);
+          if (t.containerId && t.date && t.startHour != null) {
+            const c = state.containers.find(x => x.id === t.containerId);
+            if (c) {
+              const entry = c.splitHours.find(s => s.date === t.date);
+              if (entry) {
+                entry.hours = entry.hours.filter(h => h < t.startHour || h >= t.endHour);
+                if (entry.hours.length === 0) c.splitHours = c.splitHours.filter(s => s !== entry);
+              }
+            }
+          }
+          refreshContainerStatuses();
+          saveState();
+          renderAll();
+        });
+      };
+      $('#editSave').onclick = () => {
+        const newName = $('#editName').value.trim();
+        const newDate = $('#editDate').value;
+        const newSh = +selS.value, newEh = +selE.value;
+        const newStatus = $('#editStatus').value;
+        if (!newName) { $('#editName').focus(); return; }
+        if (!(newSh < newEh)) return;
+
+        if (isIndependent && newEh > EOD_HOUR) {
+          // 独立任务跨日续接
+          state.scheduledTasks = state.scheduledTasks.filter(x => x.id !== id);
+          state.scheduledTasks.push({
+            id: uid(), containerId: null, name: newName,
+            projectDeadline: null,
+            date: newDate, startHour: newSh, endHour: EOD_HOUR,
+            status: newStatus, isIndependent: true,
+          });
+          const overflow = newEh - EOD_HOUR;
+          const nextDate = addDays(newDate, 1);
+          state.scheduledTasks.push({
+            id: uid(), containerId: null, name: newName + '（续）',
+            projectDeadline: null,
+            date: nextDate, startHour: HOUR_START, endHour: HOUR_START + overflow,
+            status: newStatus, isIndependent: true,
+          });
+        } else {
+          // 同日修改（容器任务自动截断到 19:00）
+          const safeEh = Math.min(newEh, EOD_HOUR);
+          if (t.containerId) {
+            const c = state.containers.find(x => x.id === t.containerId);
+            if (c) {
+              const entry = c.splitHours.find(s => s.date === t.date);
+              if (entry) {
+                entry.hours = entry.hours.filter(h => h < t.startHour || h >= t.endHour);
+                if (entry.hours.length === 0) c.splitHours = c.splitHours.filter(s => s !== entry);
+              }
+              const newEntry = c.splitHours.find(s => s.date === newDate);
+              const newHours = [];
+              for (let h = newSh; h < safeEh; h++) newHours.push(h);
+              if (newHours.length) {
+                if (newEntry) {
+                  const merged = new Set([...newEntry.hours, ...newHours]);
+                  newEntry.hours = [...merged].sort((a, b) => a - b);
+                } else {
+                  c.splitHours.push({ date: newDate, hours: newHours });
+                }
+              }
+              refreshContainerStatuses();
+            }
+          }
+          t.name = newName;
+          t.date = newDate;
+          t.startHour = newSh;
+          t.endHour = safeEh;
+          t.status = newStatus;
+        }
+        saveState();
+        closeModal();
+        renderAll();
+      };
+    }
+
+    /* ============================================
+       弹窗：拆解任务容器
+       ============================================ */
+    function openSplitModal(containerId, presetDate) {
+      const c = state.containers.find(x => x.id === containerId);
+      if (!c) return;
+
+      const targetDate = presetDate || state.viewDate;
+      const alreadySplit = ((c.splitHours.find(s => s.date === targetDate) || {}).hours || []);
+
+      const modal = $(`
+        <div class="modal-mask" onclick="if(event.target===this) closeModal()">
+          <div class="modal">
+            <div class="modal-head">
+              <div class="title">拆解为小时</div>
+              <div class="subtitle">${escapeHtml(c.name)} · 总工期 ${c.totalHours} h · 截止 ${dateLabelShort(c.projectDeadline)}</div>
+            </div>
+            <div class="modal-body">
+              <div class="field">
+                <label>日期</label>
+                <input type="date" id="splitDate" value="${targetDate}">
+              </div>
+              <div class="field">
+                <label>选择小时（10:00 - 19:00，可多选；冲突只警告不禁用）</label>
+                <div class="hours-grid" id="splitHoursGrid"></div>
+                <div id="splitWarn" style="font-size:11px;color:var(--conflict);margin-top:8px;display:none"></div>
+              </div>
+              <div class="modal-stats" id="splitStats">
+                <span>已选 <span class="num" id="splitSelected">0</span> 小时</span>
+                <span>剩余待拆 <span class="num" id="splitRemain">${containerRemaining(c)}</span> 小时</span>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn btn-ghost" onclick="closeModal()">取消</button>
+              <button class="btn btn-primary" id="splitConfirmBtn">确认拆解</button>
+            </div>
+          </div>
+        </div>
+      `);
+      $('#modalRoot').appendChild(modal);
+
+      // 渲染小时格子
+      const grid = $('#splitHoursGrid');
+      const updatedRemaining = () => {
+        const sel = $$('.hour-pill.selected').map(el => +el.dataset.hour);
+        $('#splitSelected').textContent = sel.length;
+        $('#splitRemain').textContent = containerRemaining(c);
+      };
+      const updateConflictHint = () => {
+        const date = $('#splitDate').value;
+        const busy = new Set();
+        state.scheduledTasks.forEach(t => {
+          if (t.date === date) for (let h = t.startHour; h < t.endHour; h++) busy.add(h);
+        });
+        const selected = $$('.hour-pill.selected', grid).map(el => +el.dataset.hour);
+        const conflicts = selected.filter(h => busy.has(h));
+        const warn = $('#splitWarn');
+        if (conflicts.length > 0) {
+          warn.textContent = `⚠️ 已选 ${selected.length} 小时中有 ${conflicts.length} 小时与同日期其他任务冲突（保存后时间轴会标红）`;
+          warn.style.display = 'block';
+        } else {
+          warn.style.display = 'none';
+        }
+      };
+
+      for (let h = HOUR_START; h < HOUR_END + 1; h++) {
+        const pill = document.createElement('div');
+        pill.className = 'hour-pill';
+        pill.dataset.hour = h;
+        pill.textContent = `${String(h).padStart(2,'0')}:00 — ${String(h+1).padStart(2,'0')}:00`;
+        if (alreadySplit.includes(h)) pill.classList.add('selected');
+        pill.onclick = () => {
+          // 方案 B：不禁用、直接 toggle，冲突由提示 + 时间轴标红负责
+          pill.classList.toggle('selected');
+          updatedRemaining();
+          updateConflictHint();
+        };
+        grid.appendChild(pill);
+      }
+      updatedRemaining();
+      updateConflictHint();
+
+      // 日期切换时重新计算
+      $('#splitDate').onchange = () => {
+        const newDate = $('#splitDate').value;
+        const newSplit = ((c.splitHours.find(s => s.date === newDate) || {}).hours || []);
+        $$('.hour-pill', grid).forEach(el => {
+          el.classList.toggle('selected', newSplit.includes(+el.dataset.hour));
+        });
+        updatedRemaining();
+        updateConflictHint();
+      };
+
+      // 默认值同步
+      $('#splitDate').onchange();
+
+      $('#splitConfirmBtn').onclick = () => {
+        const selected = $$('.hour-pill.selected', grid).map(el => +el.dataset.hour).sort((a,b)=>a-b);
+        const date = $('#splitDate').value;
+        if (selected.length === 0) {
+          closeModal();
+          return;
+        }
+        // 校验连续小时段
+        const ranges = [];
+        let cur = [selected[0], selected[0]+1];
+        for (let i = 1; i < selected.length; i++) {
+          if (selected[i] === selected[i-1] + 1) { cur[1] = selected[i] + 1; }
+          else { ranges.push(cur); cur = [selected[i], selected[i]+1]; }
+        }
+        ranges.push(cur);
+
+        // 更新 splitHours
+        const entry = c.splitHours.find(s => s.date === date);
+        if (entry) {
+          entry.hours = selected;
+        } else {
+          c.splitHours.push({ date, hours: selected });
+        }
+        // 删除已经在该日期该小时的旧任务
+        state.scheduledTasks = state.scheduledTasks.filter(t => {
+          if (t.containerId !== c.id || t.date !== date) return true;
+          // 删除旧的（避免重复）
+          return false;
+        });
+        // 创建新任务
+        ranges.forEach(([sh, eh]) => {
+          state.scheduledTasks.push({
+            id: uid(), containerId: c.id, name: c.name.split('-').pop(),
+            projectDeadline: c.projectDeadline, date, startHour: sh, endHour: eh,
+            status: 'todo', isIndependent: false,
+          });
+        });
+        refreshContainerStatuses();
+        saveState();
+        closeModal();
+        renderAll();
+      };
+    }
+
+    /* ============================================
+       弹窗：添加独立任务
+       ============================================ */
+    function openAddTaskModal(presetDate, presetHour) {
+      const targetDate = presetDate || state.viewDate;
+      const modal = $(`
+        <div class="modal-mask" onclick="if(event.target===this) closeModal()">
+          <div class="modal">
+            <div class="modal-head">
+              <div class="title">+ 添加任务</div>
+              <div class="subtitle">独立任务（不属于任何项目层容器）</div>
+            </div>
+            <div class="modal-body">
+              <div class="field">
+                <label>任务名称</label>
+                <input type="text" id="addName" placeholder="例如：临时请假 / 突发会议" maxlength="40">
+              </div>
+              <div class="field">
+                <label>日期</label>
+                <input type="date" id="addDate" value="${targetDate}">
+              </div>
+              <div class="field">
+                <label>开始小时</label>
+                <select id="addStart"></select>
+              </div>
+              <div class="field">
+                <label>结束小时</label>
+                <select id="addEnd"></select>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn btn-ghost" onclick="closeModal()">取消</button>
+              <button class="btn btn-primary" id="addConfirmBtn">添加</button>
+            </div>
+          </div>
+        </div>
+      `);
+      $('#modalRoot').appendChild(modal);
+
+      const selS = $('#addStart'), selE = $('#addEnd');
+      // 结束小时可选到 22，便于演示跨日续接
+      const END_MAX = EOD_HOUR + 3;
+      for (let h = HOUR_START; h <= END_MAX; h++) {
+        const o1 = document.createElement('option'); o1.value = h; o1.textContent = `${String(h).padStart(2,'0')}:00`;
+        const o2 = document.createElement('option'); o2.value = h; o2.textContent = `${String(h).padStart(2,'0')}:00`;
+        selS.appendChild(o1); selE.appendChild(o2);
+      }
+      selS.value = presetHour || HOUR_START;
+      selE.value = (presetHour || HOUR_START) + 1;
+
+      // 超过 19:00 时给出预览
+      const updatePreview = () => {
+        const sh = +selS.value, eh = +selE.value;
+        let hint = '';
+        if (!(sh < eh)) hint = '结束小时必须大于开始小时';
+        else if (eh > EOD_HOUR) {
+          const overflow = eh - EOD_HOUR;
+          hint = `超过 19:00 的 ${overflow} 小时会自动续接到次日 10:00`;
+        }
+        $('#addConfirmBtn').disabled = !!(hint && /必须/.test(hint));
+        const old = $('#addHint');
+        if (old) old.remove();
+        if (hint) {
+          const el = document.createElement('div');
+          el.id = 'addHint';
+          el.style.fontSize = '11px';
+          el.style.marginTop = '6px';
+          el.style.color = /必须/.test(hint) ? 'var(--conflict)' : 'var(--text-3)';
+          el.textContent = hint;
+          selE.parentElement.appendChild(el);
+        }
+      };
+      selS.onchange = updatePreview;
+      selE.onchange = updatePreview;
+      updatePreview();
+
+      $('#addConfirmBtn').onclick = () => {
+        const name = $('#addName').value.trim();
+        const date = $('#addDate').value;
+        const sh = +selS.value, eh = +selE.value;
+        if (!name) { $('#addName').focus(); return; }
+        if (!(sh < eh)) return;
+
+        // 跨日处理：超过 19:00 自动续接到次日 10:00
+        if (eh <= EOD_HOUR) {
+          state.scheduledTasks.push({
+            id: uid(), containerId: null, name,
+            projectDeadline: null,
+            date, startHour: sh, endHour: eh,
+            status: 'todo', isIndependent: true,
+          });
+        } else {
+          // 当天：start → 19:00
+          state.scheduledTasks.push({
+            id: uid(), containerId: null, name,
+            projectDeadline: null,
+            date, startHour: sh, endHour: EOD_HOUR,
+            status: 'todo', isIndependent: true,
+          });
+          // 次日 10:00 → 续接溢出
+          const overflow = eh - EOD_HOUR;
+          const nextDate = addDays(date, 1);
+          state.scheduledTasks.push({
+            id: uid(), containerId: null, name: name + '（续）',
+            projectDeadline: null,
+            date: nextDate, startHour: HOUR_START, endHour: HOUR_START + overflow,
+            status: 'todo', isIndependent: true,
+          });
+        }
+        saveState();
+        closeModal();
+        renderAll();
+      };
+    }
+
+    /* ============================================
+       弹窗：下班确认
+       ============================================ */
+    function openEodModal() {
+      const date = state.viewDate;
+      const tasks = state.scheduledTasks
+        .filter(t => t.date === date)
+        .sort((a, b) => a.startHour - b.startHour);
+
+      if (tasks.length === 0) {
+        openAlertModal('今日无任务', `${dateLabelShort(date)} 没有任何已排任务，无需下班确认。`);
+        return;
+      }
+
+      // 复制一份本地状态用于编辑
+      const localState = tasks.map(t => ({ ...t }));
+      // 默认值：未完成
+      localState.forEach(t => { if (t.status !== 'done') t.status = 'todo'; });
+
+      const modal = $(`
+        <div class="modal-mask" onclick="if(event.target===this) closeModal()">
+          <div class="modal" style="width:520px">
+            <div class="modal-head">
+              <div class="title">🌙 下班确认 · ${dateLabelShort(date)}</div>
+              <div class="subtitle">点击任务右侧方框标记完成 / 未完成</div>
+            </div>
+            <div class="modal-body">
+              <div class="eod-summary" id="eodSummary"></div>
+              <div class="eod-list" id="eodList"></div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn btn-ghost" onclick="closeModal()">取消</button>
+              <button class="btn btn-primary" id="eodApplyBtn">应用变更</button>
+            </div>
+          </div>
+        </div>
+      `);
+      $('#modalRoot').appendChild(modal);
+
+      const list = $('#eodList');
+      const summary = $('#eodSummary');
+
+      function buildSummary() {
+        const total = localState.length;
+        const done = localState.filter(t => t.status === 'done').length;
+        const undone = total - done;
+        // 未完成且有关联容器的任务会在"应用变更"后顺延到次日
+        const willDelay = localState.filter(t => t.status !== 'done' && t.containerId).length;
+        const containerIds = [...new Set(
+          localState.filter(t => t.status !== 'done' && t.containerId).map(t => t.containerId)
+        )];
+        // 顺延后逾期检查
+        let overdueAfter = [];
+        containerIds.forEach(cid => {
+          const c = state.containers.find(x => x.id === cid);
+          if (!c || !c.projectDeadline) return;
+          // 该容器在所有日期的任务：本次未完成的，会顺延到次日
+          const sameContainerTasks = state.scheduledTasks.filter(t => t.containerId === cid);
+          // 模拟顺延
+          const simulated = sameContainerTasks.map(t => {
+            const isThisUndoneOnThisDate = localState.find(lt => lt.id === t.id && lt.status !== 'done');
+            if (isThisUndoneOnThisDate) {
+              return { ...t, date: addDays(t.date, 1) };
+            }
+            return t;
+          });
+          // 找最后一个任务的日期（按日期 + startHour）
+          simulated.sort((a, b) => (a.date === b.date ? a.startHour - b.startHour : a.date < b.date ? -1 : 1));
+          const last = simulated[simulated.length - 1];
+          if (last && last.date > c.projectDeadline) {
+            overdueAfter.push({ container: c, lastDate: last.date });
+          }
+        });
+
+        summary.innerHTML = `
+          <div class="row"><span>📋 当日任务总数</span><span class="num">${total}</span></div>
+          <div class="row"><span>✅ 已完成</span><span class="num" style="color:var(--container-1)">${done}</span></div>
+          <div class="row"><span>⏳ 未完成</span><span class="num">${undone}</span></div>
+          <div class="row"><span>↪ 将顺延到次日</span><span class="num" style="color:var(--warning)">${willDelay}</span></div>
+          ${overdueAfter.length ? `
+            <div class="row warn"><span>⚠️ 顺延后将触发项目预警</span><span class="num">${overdueAfter.length}</span></div>
+          ` : ''}
+        `;
+        return overdueAfter;
+      }
+
+      function buildList() {
+        list.innerHTML = localState.map((t, idx) => {
+          const container = t.containerId ? state.containers.find(c => c.id === t.containerId) : null;
+          const doneCls = t.status === 'done' ? 'done' : '';
+          return `
+            <div class="eod-item ${doneCls}" data-idx="${idx}" onclick="eodToggle(${idx})">
+              <div class="check">${t.status === 'done' ? '✓' : ''}</div>
+              <div class="info">
+                <div class="name">${escapeHtml(t.name)}${container ? '' : ' · <span style="color:var(--independent)">独立</span>'}</div>
+                <div class="desc">${container ? `来自「${escapeHtml(container.name)}」` : '独立任务'}</div>
+                ${t.containerId && t.status !== 'done' ? `<div class="delay-info">↪ 将顺延到 ${dateLabelShort(addDays(state.viewDate, 1))}</div>` : ''}
+              </div>
+              <div class="time-pill">${String(t.startHour).padStart(2,'0')}:00—${String(t.endHour).padStart(2,'0')}:00</div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      window.eodToggle = (idx) => {
+        localState[idx].status = localState[idx].status === 'done' ? 'todo' : 'done';
+        buildList(); buildSummary();
+      };
+
+      let overdueAfter = buildSummary();
+      buildList();
+
+      $('#eodApplyBtn').onclick = () => {
+        // 1. 更新任务状态
+        localState.forEach(lt => {
+          const t = state.scheduledTasks.find(x => x.id === lt.id);
+          if (t) {
+            t.status = lt.status;
+            // 2. 未完成且有关联容器 → 顺延到下一天同一时间
+            if (lt.status !== 'done' && t.containerId) {
+              t.date = addDays(state.viewDate, 1);
+            }
+          }
+        });
+        refreshContainerStatuses();
+        saveState();
+        closeModal();
+        renderAll();
+        if (overdueAfter.length) {
+          openAlertModal('⚠️ 项目预警触发',
+            `以下容器的任务顺延后已超出项目截止日期：<br>${overdueAfter.map(o => `· ${escapeHtml(o.container.name)}（预计完成 ${dateLabelShort(o.lastDate)}）`).join('<br>')}`);
+        }
+      };
+    }
+
+    /* ============================================
+       通用弹窗：确认 / 提示
+       ============================================ */
+    function openConfirmModal(title, message, onYes, yesText = '确认', danger = false) {
+      const modal = $(`
+        <div class="modal-mask" onclick="if(event.target===this) closeModal()">
+          <div class="modal" style="width:380px">
+            <div class="modal-head">
+              <div class="title">${escapeHtml(title)}</div>
+            </div>
+            <div class="modal-body" style="font-size:13px;color:var(--text-2)">${escapeHtml(message)}</div>
+            <div class="modal-foot">
+              <button class="btn btn-ghost" onclick="closeModal()">取消</button>
+              <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="confirmYes">${yesText}</button>
+            </div>
+          </div>
+        </div>
+      `);
+      $('#modalRoot').appendChild(modal);
+      $('#confirmYes').onclick = () => { closeModal(); onYes(); };
+    }
+
+    function openAlertModal(title, html) {
+      const modal = $(`
+        <div class="modal-mask" onclick="if(event.target===this) closeModal()">
+          <div class="modal" style="width:420px">
+            <div class="modal-head">
+              <div class="title">${title}</div>
+            </div>
+            <div class="modal-body" style="font-size:13px;color:var(--text-2);line-height:1.7">${html}</div>
+            <div class="modal-foot">
+              <button class="btn btn-primary" onclick="closeModal()">知道了</button>
+            </div>
+          </div>
+        </div>
+      `);
+      $('#modalRoot').appendChild(modal);
+    }
+
+    function closeModal() {
+      const mask = $('.modal-mask');
+      if (mask) mask.remove();
+      delete window.eodToggle;
+    }
+
+    /* ============================================
+       渲染：预警横幅
+       ============================================ */
+    function renderAlert() {
+      const warnings = calcProjectWarnings();
+      const banner = $('#alertBanner');
+      if (warnings.length === 0) {
+        banner.hidden = true;
+        return;
+      }
+      banner.hidden = false;
+      $('#alertText').innerHTML = `有 <strong>${warnings.length}</strong> 个项目的预计完成时间已晚于截止日期`;
+      const detail = warnings.slice(0,3).map(w =>
+        `${escapeHtml(w.container.name).replace(/^-/, '')} · 预计 ${dateLabelShort(w.lastDate || w.container.projectDeadline)}`
+      ).join('；');
+      $('#alertDetail').textContent = detail + (warnings.length > 3 ? '…' : '');
+    }
+
+    /* ============================================
+       重渲染
+       ============================================ */
+    function renderAll() {
+      renderContainers();
+      renderTimeline();
+      renderAlert();
+    }
+
+    /* ============================================
+       事件绑定
+       ============================================ */
+    $('#prevDayBtn').onclick = () => {
+      state.viewDate = addDays(state.viewDate, -1);
+      saveState(); renderAll();
+    };
+    $('#nextDayBtn').onclick = () => {
+      state.viewDate = addDays(state.viewDate, 1);
+      saveState(); renderAll();
+    };
+    $('#todayBtn').onclick = () => {
+      state.viewDate = fmtDate(new Date());
+      saveState(); renderAll();
+    };
+    $('#addTaskBtn').onclick = () => openAddTaskModal();
+    $('#eodBtn').onclick = openEodModal;
+
+    // ESC 关闭弹窗
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') closeModal();
+    });
+
+    /* ============================================
+       启动
+       ============================================ */
+    renderAll();
+  </script>
+</body>
+</html>

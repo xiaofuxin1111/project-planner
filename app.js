@@ -508,6 +508,15 @@ const Store = {
   getUser(id) { return this.data.users.find(u => u.id === id); },
   getCurrentUser() { return this.getUser(this.data.currentUser); },
   setCurrentUser(id) { this.data.currentUser = id; this.save(); },
+  // 改用户信息：name / role / avatar。id 不允许改（currentUser 依此定位）。
+  updateUser(id, patch) {
+    const u = this.getUser(id);
+    if (!u) return;
+    if (patch.name !== undefined) u.name = String(patch.name).slice(0, 20) || u.name;
+    if (patch.role !== undefined) u.role = String(patch.role).slice(0, 20) || u.role;
+    if (patch.avatar !== undefined) u.avatar = String(patch.avatar).slice(0, 4) || u.avatar;
+    this.save();
+  },
   // 兼容老的单 assigneeId 字段，新数据优先读 assigneeIds 数组
   getTaskAssigneeIds(task) {
     if (!task) return [];
@@ -1181,6 +1190,20 @@ const Views = {
     document.body.classList.toggle('view-mode-extra', this.currentView !== 'schedule');
   },
 
+  // 同步「日程（小时）」导航项的可见性（仅 u1 可见）
+  // 不可见时如果当前正在 hourly 视图，自动回退到 schedule
+  syncHourlyNavVisibility() {
+    const item = document.getElementById('hourlyNavItem');
+    if (!item || !Store || !Store.data) return;
+    const allowed = Store.data.currentUser === 'u1';
+    item.style.display = allowed ? '' : 'none';
+    if (!allowed && this.currentView === 'hourly') {
+      this.currentView = 'schedule';
+      this.currentTab = 'p1';
+      this.syncNavActive();
+    }
+  },
+
   // 渲染侧边栏
   renderSidebar() {
     // 用户选择器
@@ -1206,13 +1229,17 @@ const Views = {
       filters.appendChild(item);
     });
 
-    // 个人日程（按成员生成）
+    // 个人日程（按成员动态生成；改名字后自动同步显示）
     const calendars = document.getElementById('calendarFilters');
     calendars.innerHTML = '';
-    const calendarEntries = [
-      { id: 'schedule_u1', name: '我的日程', color: '#88B4D4', icon: '🌸' },
-      { id: 'schedule_u2', name: '成员2日程', color: '#A998C9', icon: '🦋' },
-    ];
+    const calendarColors = ['#88B4D4', '#A998C9'];
+    const calendarIcons = ['🌸', '🦋'];
+    const calendarEntries = Store.getUsers().slice(0, 2).map((u, idx) => ({
+      id: 'schedule_' + u.id,
+      name: (u.name || '成员') + '日程',
+      color: calendarColors[idx] || '#88B4D4',
+      icon: calendarIcons[idx] || '👤',
+    }));
     calendarEntries.forEach(c => {
       const item = Utils.el('div', {
         className: 'project-filter-item' + (this.currentTab === c.id ? ' active' : ''),
@@ -1232,8 +1259,12 @@ const Views = {
 
     const tabs = [
       ...Store.getProjects().map(p => ({ id: p.id, name: p.name, color: p.color, type: 'project' })),
-      { id: 'schedule_u1', name: '我的日程', color: '#88B4D4', type: 'calendar' },
-      { id: 'schedule_u2', name: '成员2日程', color: '#A998C9', type: 'calendar' },
+      ...Store.getUsers().slice(0, 2).map((u, idx) => ({
+        id: 'schedule_' + u.id,
+        name: (u.name || '成员') + '日程',
+        color: idx === 0 ? '#88B4D4' : '#A998C9',
+        type: 'calendar',
+      })),
     ];
 
     // 流水线总览/数据分析/每周复盘 不显示标签栏
@@ -1276,7 +1307,24 @@ const Views = {
       container.appendChild(this.renderGanttView());
     } else if (this.currentView === 'analysis') {
       container.appendChild(this.renderAnalysisView());
+    } else if (this.currentView === 'hourly') {
+      // 小福馨日程模块（仅 u1 可用）
+      if (!HourlySchedule.isAllowed()) {
+        container.appendChild(this._hourlyForbiddenEl());
+        return;
+      }
+      container.appendChild(HourlySchedule.mount());
     }
+  },
+
+  // 「日程（小时）」对当前用户不可用时的占位
+  _hourlyForbiddenEl() {
+    const user = Store.getCurrentUser();
+    return Utils.el('div', { className: 'empty-state' }, [
+      Utils.el('div', { className: 'empty-state-icon', textContent: '🔒' }),
+      Utils.el('div', { className: 'empty-state-text', textContent: `「日程（小时）」模块仅对负责人（u1）开放，当前用户 ${user ? user.name : ''} 无权限` }),
+      Utils.el('div', { className: 'empty-state-hint', textContent: '切换到"成员1（负责人）"后即可使用', style: { marginTop: '12px', fontSize: '12px', color: 'var(--text-secondary)' } }),
+    ]);
   },
 
   // 渲染冲突徽章
@@ -3409,6 +3457,97 @@ const AuthGate = {
       grid,
     ]);
   },
+
+  // 成员管理弹窗：可改成员的姓名 / 角色 / 头像（id 不可改，是身份标识）
+  showMembersEditor() {
+    this.close();
+    const overlay = Utils.el('div', {
+      className: 'modal-overlay',
+      onclick: (e) => { if (e.target === overlay) this.close(); },
+    });
+    const modal = Utils.el('div', { className: 'modal modal-wide' });
+
+    modal.appendChild(Utils.el('div', { className: 'modal-header' }, [
+      Utils.el('div', { className: 'modal-title', textContent: '✎ 编辑成员' }),
+      Utils.el('button', { className: 'modal-close', textContent: '×', onclick: () => this.close() }),
+    ]));
+
+    const body = Utils.el('div', { className: 'modal-body' });
+    body.appendChild(Utils.el('div', {
+      className: 'member-edit-hint',
+      textContent: '修改姓名 / 角色 / 头像后，侧边栏"个人日程"会立即同步显示。ID 不可改（身份标识）。',
+    }));
+
+    const listEl = Utils.el('div', { className: 'member-edit-list' });
+    const refresh = () => {
+      listEl.innerHTML = '';
+      Store.getUsers().forEach(u => {
+        const row = Utils.el('div', { className: 'member-edit-row' });
+        row.appendChild(Utils.el('div', { className: 'member-edit-id', textContent: u.id }));
+
+        const avatar = Utils.el('input', {
+          type: 'text', value: u.avatar || '👤', maxLength: '4',
+          className: 'member-edit-avatar', title: '头像（emoji）',
+        });
+        avatar.oninput = () => Store.updateUser(u.id, { avatar: avatar.value || '👤' });
+        row.appendChild(avatar);
+
+        const name = Utils.el('input', {
+          type: 'text', value: u.name, maxLength: '20',
+          className: 'member-edit-name', title: '姓名',
+        });
+        name.oninput = () => Store.updateUser(u.id, { name: name.value.trim() || u.name });
+        row.appendChild(name);
+
+        const role = Utils.el('input', {
+          type: 'text', value: u.role || '', maxLength: '20',
+          className: 'member-edit-role', title: '角色',
+        });
+        role.oninput = () => Store.updateUser(u.id, { role: role.value.trim() || u.role });
+        row.appendChild(role);
+
+        listEl.appendChild(row);
+      });
+    };
+    refresh();
+    body.appendChild(listEl);
+
+    // 快捷预设：批量把 u1 / u2 改成「小福馨」「echo」
+    const presetBar = Utils.el('div', { className: 'member-edit-presets' });
+    [
+      { id: 'u1', name: '小福馨', avatar: '🌸', role: '负责人' },
+      { id: 'u2', name: 'echo', avatar: '🦋', role: '成员' },
+    ].forEach(p => {
+      presetBar.appendChild(Utils.el('button', {
+        className: 'btn btn-ghost member-edit-preset-btn',
+        textContent: `把 ${p.id} 改成「${p.name}」`,
+        onclick: () => {
+          Store.updateUser(p.id, { name: p.name, avatar: p.avatar, role: p.role });
+          Utils.showToast(`${p.id} → ${p.name}`, 'success');
+          refresh();
+        },
+      }));
+    });
+    body.appendChild(presetBar);
+
+    modal.appendChild(body);
+
+    const footer = Utils.el('div', { className: 'modal-footer' });
+    footer.appendChild(Utils.el('button', {
+      className: 'btn btn-primary',
+      textContent: '完成',
+      onclick: () => {
+        Store.save();
+        this.close();
+        Views.render();
+        Utils.showToast('成员信息已更新', 'success');
+      },
+    }));
+    modal.appendChild(footer);
+
+    overlay.appendChild(modal);
+    document.getElementById('modalContainer').appendChild(overlay);
+  },
 };
 
 const App = {
@@ -3431,6 +3570,8 @@ const App = {
       Store.setCurrentUser(e.target.value);
       const user = Store.getCurrentUser();
       Utils.showToast(`已切换到 ${user.name}`, 'info');
+      // 同步「日程（小时）」导航项可见性：非负责人时该导航隐藏；若当前已在该视图则自动回退
+      Views.syncHourlyNavVisibility();
     });
 
     // 新建剧集
@@ -3442,6 +3583,12 @@ const App = {
     const cloudConfigBtn = document.getElementById('cloudConfigBtn');
     if (cloudConfigBtn) {
       cloudConfigBtn.addEventListener('click', () => Modals.showCloudConfig());
+    }
+
+    // 成员编辑（sidebar 底部按钮）
+    const membersEditBtn = document.getElementById('membersEditBtn');
+    if (membersEditBtn) {
+      membersEditBtn.addEventListener('click', () => Modals.showMembersEditor());
     }
 
     // 回到今天
@@ -3480,6 +3627,9 @@ const App = {
       });
     }
 
+    // 同步「日程（小时）」导航项可见性（默认按 currentUser）
+    Views.syncHourlyNavVisibility();
+
     // 初始渲染（登录门通过前被遮罩盖住，不暴露数据）
     Views.render();
 
@@ -3504,6 +3654,1040 @@ const App = {
     } else {
       AuthGate.show(startAfterLogin);
     }
+  },
+};
+/* ============================================
+   小福馨日程模块（HourlySchedule）
+   - 独立于 Store，使用独立 localStorage key (xfx_hourly_v1)
+   - 仅对 currentUser === 'u1' 显示入口（其他用户导航项隐藏）
+   - 入口视图：Views.currentView = 'hourly'
+   - 单 mount：返回一个 DOM 节点挂到 #viewContainer
+   ============================================ */
+const HourlySchedule = {
+  STORAGE_KEY: 'xfx_hourly_v1',
+  HOUR_START: 10,
+  HOUR_END: 18,
+  EOD_HOUR: 19,
+  END_MAX: 22, // 跨日续接上限
+
+  state: null,
+  _root: null,
+  _dragContainerId: null,
+
+  /* ---------- 入口判定 ---------- */
+  isAllowed() { return Store && Store.data && Store.data.currentUser === 'u1'; },
+
+  /* ---------- 数据持久化 ---------- */
+  load() {
+    try {
+      const raw = localStorage.getItem(this.STORAGE_KEY);
+      if (raw) { this.state = JSON.parse(raw); return; }
+    } catch (e) {}
+    this.state = this.defaultState();
+  },
+  save() {
+    try { localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.state)); }
+    catch (e) { console.error('HourlySchedule save error:', e); }
+  },
+  defaultState() {
+    return {
+      viewDate: '2026-08-30',
+      containers: [
+        { id: 'c1', name: '小福馨IP-部署项目-定选题', projectDeadline: '2026-08-31', totalHours: 10, status: 'partial', splitHours: [{ date: '2026-08-30', hours: [10, 11, 12] }] },
+        { id: 'c2', name: '小福馨IP-部署项目-写脚本', projectDeadline: '2026-09-02', totalHours: 8, status: 'pending', splitHours: [] },
+        { id: 'c3', name: '孵化博主-账号A-改稿', projectDeadline: '2026-09-01', totalHours: 3, status: 'pending', splitHours: [] },
+      ],
+      scheduledTasks: [
+        { id: 't1', containerId: null, name: '临时会议', projectDeadline: null, date: '2026-08-30', startHour: 10, endHour: 12, status: 'todo', isIndependent: true },
+        { id: 't2', containerId: null, name: '突发：紧急改稿', projectDeadline: null, date: '2026-08-30', startHour: 14, endHour: 16, status: 'todo', isIndependent: true },
+        { id: 't3', containerId: 'c1', name: '定选题', projectDeadline: '2026-08-31', date: '2026-08-30', startHour: 10, endHour: 13, status: 'todo', isIndependent: false },
+      ],
+    };
+  },
+  reset() { localStorage.removeItem(this.STORAGE_KEY); this.state = this.defaultState(); },
+
+  /* ---------- 工具函数 ---------- */
+  uid() { return 'hy_' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36); },
+  fmt(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  },
+  parseDate(s) { return new Date(s + 'T00:00:00'); },
+  addDays(s, n) { const d = this.parseDate(s); d.setDate(d.getDate() + n); return this.fmt(d); },
+  dateLabel(s) {
+    const d = this.parseDate(s);
+    const w = ['日','一','二','三','四','五','六'][d.getDay()];
+    return `${d.getMonth() + 1}月${d.getDate()}日 周${w}`;
+  },
+  dateLabelShort(s) {
+    const d = this.parseDate(s);
+    return `${d.getMonth() + 1}月${d.getDate()}日`;
+  },
+  daysUntil(s) {
+    const a = this.parseDate(this.fmt(new Date())), b = this.parseDate(s);
+    return Math.round((b - a) / 86400000);
+  },
+  escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' })[m]);
+  },
+
+  /* ---------- 派生 ---------- */
+  containerSplits(c) { return (c.splitHours || []).reduce((s, x) => s + x.hours.length, 0); },
+  containerRemaining(c) { return Math.max(0, c.totalHours - this.containerSplits(c)); },
+  refreshStatuses() {
+    this.state.containers.forEach(c => {
+      const split = this.containerSplits(c);
+      if (split === 0) c.status = 'pending';
+      else if (split >= c.totalHours) c.status = 'split';
+      else c.status = 'partial';
+    });
+  },
+  groupKey(name) {
+    if (name.startsWith('小福馨IP')) return '小福馨 IP';
+    if (name.startsWith('孵化博主')) return '孵化博主';
+    if (name.startsWith('写书') || name.startsWith('书籍')) return '写书';
+    return '其他';
+  },
+  colorKey(name) {
+    if (name.startsWith('小福馨IP')) return '1';
+    if (name.startsWith('孵化博主')) return '3';
+    if (name.startsWith('写书') || name.startsWith('书籍')) return '2';
+    return '1';
+  },
+  calcConflicts(date) {
+    const tasks = this.state.scheduledTasks.filter(t => t.date === date);
+    const ids = new Set();
+    for (let i = 0; i < tasks.length; i++) {
+      for (let j = i + 1; j < tasks.length; j++) {
+        const A = tasks[i], B = tasks[j];
+        if (A.endHour <= B.startHour || B.endHour <= A.startHour) continue;
+        if (Math.min(A.endHour, B.endHour) - Math.max(A.startHour, B.startHour) > 0) {
+          ids.add(A.id); ids.add(B.id);
+        }
+      }
+    }
+    return ids;
+  },
+  calcWarnings() {
+    const out = [];
+    this.state.containers.forEach(c => {
+      if (!c.projectDeadline) return;
+      const tasks = this.state.scheduledTasks.filter(t => t.containerId === c.id);
+      if (tasks.length === 0) {
+        if (this.daysUntil(c.projectDeadline) <= 0) out.push({ container: c, reason: '未排任何时段，截止日临近' });
+        return;
+      }
+      const latest = tasks.reduce((m, t) => Math.max(m, this.parseDate(t.date).getTime()), 0);
+      const lastDate = this.fmt(new Date(latest));
+      if (lastDate > c.projectDeadline) out.push({ container: c, lastDate });
+    });
+    return out;
+  },
+
+  /* ---------- 渲染入口 ---------- */
+  mount() {
+    if (!this.state) this.load();
+    this.refreshStatuses();
+    const cu = (typeof Store !== 'undefined' && Store.getCurrentUser) ? Store.getCurrentUser() : null;
+    const cuName = (cu && cu.name) || '小福馨';
+    const cuAvatar = (cu && cu.avatar) || '🌸';
+    const root = document.createElement('div');
+    root.className = 'xfx-hy-view';
+    root.innerHTML = `
+      <div class="xfx-hy-alert" id="xfxHyAlert" hidden>
+        <span class="xfx-hy-alert-ic">⚠️</span>
+        <span id="xfxHyAlertText"></span>
+        <span class="xfx-hy-alert-detail" id="xfxHyAlertDetail"></span>
+      </div>
+      <header class="xfx-hy-top">
+        <div class="xfx-hy-top-brand">
+          <div class="xfx-hy-top-mark">${cuAvatar}</div>
+          <div>
+            <div class="xfx-hy-top-title">${cuName}日程</div>
+            <div class="xfx-hy-top-sub">小时级日程管理</div>
+          </div>
+        </div>
+        <div class="xfx-hy-spacer"></div>
+        <div class="xfx-hy-date-nav">
+          <button id="xfxHyPrevDay" title="前一天">‹</button>
+          <div class="xfx-hy-date-label" id="xfxHyDateLabel"></div>
+          <button id="xfxHyNextDay" title="后一天">›</button>
+          <button id="xfxHyToday" title="回到今天" style="margin-left:4px">📍 今天</button>
+        </div>
+        <div class="xfx-hy-actions">
+          <button class="xfx-hy-btn xfx-hy-btn-ghost" id="xfxHyAddBtn">+ 添加任务</button>
+          <button class="xfx-hy-btn xfx-hy-btn-primary" id="xfxHyEodBtn">🌙 下班确认</button>
+        </div>
+      </header>
+      <main class="xfx-hy-main">
+        <aside class="xfx-hy-containers">
+          <div class="xfx-hy-containers-head">
+            <h3>待拆解任务容器</h3>
+            <button class="xfx-hy-btn xfx-hy-btn-import" id="xfxHyImportBtn" title="从项目层任务导入新容器">+ 从项目层导入</button>
+          </div>
+          <div id="xfxHyGroups"></div>
+        </aside>
+        <section class="xfx-hy-tl-area">
+          <div class="xfx-hy-tl-head">
+            <div>
+              <div class="xfx-hy-tl-day" id="xfxHyDayTitle"></div>
+              <div class="xfx-hy-tl-meta" id="xfxHyDayMeta"></div>
+            </div>
+            <div class="xfx-hy-tl-stat" id="xfxHyStat"></div>
+          </div>
+          <div class="xfx-hy-tl-wrap" id="xfxHyTlWrap">
+            <div class="xfx-hy-tl-grid" id="xfxHyTlGrid"></div>
+          </div>
+        </section>
+      </main>
+    `;
+    this._root = root;
+    this._renderAll();
+    this._bindEvents();
+    return root;
+  },
+
+  _renderAll() { this._renderContainers(); this._renderTimeline(); this._renderAlert(); },
+
+  _renderContainers() {
+    if (!this._root) return;
+    const root = this._root.querySelector('#xfxHyGroups');
+    const groups = {};
+    this.state.containers.forEach(c => {
+      const k = this.groupKey(c.name);
+      (groups[k] = groups[k] || []).push(c);
+    });
+    const order = ['小福馨 IP', '孵化博主', '写书', '其他'];
+    const html = order.filter(g => groups[g] && groups[g].length).map(g => {
+      const items = groups[g];
+      return `
+        <div class="xfx-hy-group" data-group="${g}">
+          <div class="xfx-hy-group-head" onclick="HourlySchedule.toggleGroup('${g}')">
+            <span class="xfx-hy-chevron">▼</span>
+            <span class="xfx-hy-group-title">${g}</span>
+            <span class="xfx-hy-group-count">${items.length}</span>
+          </div>
+          <div class="xfx-hy-group-body">${items.map(c => this._containerCard(c)).join('')}</div>
+        </div>`;
+    }).join('');
+    root.innerHTML = html || '<div class="xfx-hy-empty-tip">暂无待拆解任务</div>';
+  },
+
+  toggleGroup(g) {
+    const el = this._root && this._root.querySelector(`.xfx-hy-group[data-group="${g}"]`);
+    if (el) el.classList.toggle('collapsed');
+  },
+
+  _containerCard(c) {
+    const split = this.containerSplits(c);
+    const remain = this.containerRemaining(c);
+    const days = this.daysUntil(c.projectDeadline);
+    const overdue = days < 0;
+    const progress = Math.min(100, (split / c.totalHours) * 100);
+    const color = this.colorKey(c.name);
+    const statusMark = { pending: '待拆解', partial: '拆解中', split: '已排完' }[c.status];
+    const deadlineLabel = overdue ? `⚠️ 逾期 ${-days} 天` : `${days} 天后截止`;
+
+    return `
+      <div class="xfx-hy-c" data-color="${color}" data-status="${c.status}"
+           draggable="true"
+           ondragstart="HourlySchedule.onContainerDragStart(event, '${c.id}')"
+           ondragend="HourlySchedule.onContainerDragEnd(event)">
+        <div class="xfx-hy-c-stripe"></div>
+        <div class="xfx-hy-c-status">${statusMark}</div>
+        <div class="xfx-hy-c-name">${this.escapeHtml(c.name)}</div>
+        <div class="xfx-hy-c-meta">
+          <span class="xfx-hy-pill">📅 ${this.dateLabelShort(c.projectDeadline)}</span>
+          <span class="xfx-hy-pill" ${overdue ? 'style="color:var(--xfx-conflict)"' : ''}>${deadlineLabel}</span>
+        </div>
+        <div class="xfx-hy-c-progress"><div class="xfx-hy-bar" style="width:${progress}%"></div></div>
+        <div class="xfx-hy-c-meta" style="margin-top:-4px">
+          <span class="xfx-hy-pill">⏱ ${split} / ${c.totalHours} h</span>
+          <span class="xfx-hy-pill" style="color:${remain === 0 ? 'var(--xfx-accent)' : 'var(--xfx-text-2)'}">剩 ${remain} h</span>
+        </div>
+        <div class="xfx-hy-c-actions">
+          <button class="xfx-hy-btn xfx-hy-btn-ghost" onclick="HourlySchedule.openSplitModal('${c.id}')">拆解为小时</button>
+        </div>
+      </div>`;
+  },
+
+  _renderTimeline() {
+    if (!this._root) return;
+    const grid = this._root.querySelector('#xfxHyTlGrid');
+    const date = this.state.viewDate;
+    const tasks = this.state.scheduledTasks.filter(t => t.date === date);
+    const conflicts = this.calcConflicts(date);
+    const rows = [];
+    for (let h = this.HOUR_START; h < this.HOUR_END + 1; h++) {
+      rows.push(`
+        <div class="xfx-hy-hour-row">
+          <div class="xfx-hy-hour-label">${String(h).padStart(2,'0')}:00</div>
+          <div class="xfx-hy-hour-cell" data-hour="${h}"
+               ondragover="HourlySchedule.onHourDragOver(event)" ondragleave="HourlySchedule.onHourDragLeave(event)"
+               ondrop="HourlySchedule.onHourDrop(event, ${h})"></div>
+        </div>`);
+    }
+    rows.push(`<div class="xfx-hy-eod"><span class="xfx-hy-pill-eod">⏰ ${this.EOD_HOUR}:00 下班</span></div>`);
+
+    const blocks = tasks.map(t => {
+      const top = (t.startHour - this.HOUR_START) * 56;
+      const height = (t.endHour - t.startHour) * 56 - 4;
+      const cls = ['xfx-hy-tb'];
+      if (t.isIndependent) cls.push('xfx-hy-tb-indep');
+      if (t.status === 'done') cls.push('xfx-hy-tb-done');
+      if (conflicts.has(t.id)) cls.push('xfx-hy-tb-conflict');
+      return `
+        <div class="${cls.join(' ')}"
+             style="top:${top + 4}px; height:${height}px"
+             onclick="HourlySchedule.onTaskClick(event, '${t.id}')"
+             title="点击编辑 · ${this.escapeHtml(t.name)}">
+          <div class="xfx-hy-tb-name">${this.escapeHtml(t.name)}</div>
+          <div class="xfx-hy-tb-time">${String(t.startHour).padStart(2,'0')}:00 — ${String(t.endHour).padStart(2,'0')}:00${t.isIndependent ? ' · 独立' : ''}</div>
+        </div>`;
+    }).join('');
+    grid.innerHTML = rows.join('') + blocks;
+
+    const d = this.parseDate(date);
+    this._root.querySelector('#xfxHyDayTitle').textContent = this.dateLabelShort(date);
+    this._root.querySelector('#xfxHyDayMeta').textContent = `${['日','一','二','三','四','五','六'][d.getDay()]} · ${d.getFullYear()}`;
+    this._root.querySelector('#xfxHyDateLabel').textContent = this.dateLabel(date);
+    const total = tasks.reduce((s, t) => s + (t.endHour - t.startHour), 0);
+    this._root.querySelector('#xfxHyStat').textContent = tasks.length
+      ? `${tasks.length} 个任务 · 共 ${total} 小时${conflicts.size ? ' · ' + conflicts.size + ' 个冲突' : ''}`
+      : '今日尚无任务';
+  },
+
+  _renderAlert() {
+    if (!this._root) return;
+    const warnings = this.calcWarnings();
+    const banner = this._root.querySelector('#xfxHyAlert');
+    if (warnings.length === 0) { banner.hidden = true; return; }
+    banner.hidden = false;
+    this._root.querySelector('#xfxHyAlertText').innerHTML = `有 <strong>${warnings.length}</strong> 个项目的预计完成时间已晚于截止日期`;
+    const detail = warnings.slice(0, 3).map(w => `${this.escapeHtml(w.container.name)} · 预计 ${this.dateLabelShort(w.lastDate || w.container.projectDeadline)}`).join('；');
+    this._root.querySelector('#xfxHyAlertDetail').textContent = detail + (warnings.length > 3 ? '…' : '');
+  },
+
+  _bindEvents() {
+    if (!this._root) return;
+    this._root.querySelector('#xfxHyPrevDay').onclick = () => { this.state.viewDate = this.addDays(this.state.viewDate, -1); this.save(); this._renderAll(); };
+    this._root.querySelector('#xfxHyNextDay').onclick = () => { this.state.viewDate = this.addDays(this.state.viewDate, 1); this.save(); this._renderAll(); };
+    this._root.querySelector('#xfxHyToday').onclick = () => { this.state.viewDate = this.fmt(new Date()); this.save(); this._renderAll(); };
+    this._root.querySelector('#xfxHyAddBtn').onclick = () => this.openAddTaskModal();
+    this._root.querySelector('#xfxHyEodBtn').onclick = () => this.openEodModal();
+    this._root.querySelector('#xfxHyImportBtn').onclick = () => this.openImportFromProjectModal();
+  },
+
+  /* ---------- 拖拽 ---------- */
+  onContainerDragStart(e, cid) {
+    this._dragContainerId = cid;
+    e.target.classList.add('dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', cid);
+  },
+  onContainerDragEnd(e) { e.target.classList.remove('dragging'); this._dragContainerId = null; },
+  onHourDragOver(e) {
+    if (!this._dragContainerId) return;
+    e.preventDefault();
+    e.currentTarget.classList.add('drop-hover');
+  },
+  onHourDragLeave(e) { e.currentTarget.classList.remove('drop-hover'); },
+  onHourDrop(e, hour) {
+    e.preventDefault();
+    e.currentTarget.classList.remove('drop-hover');
+    if (this._dragContainerId) this.openSplitModal(this._dragContainerId, this.state.viewDate);
+  },
+
+  /* ---------- 任务块点击 ---------- */
+  onTaskClick(e, id) {
+    e.stopPropagation();
+    this.openTaskEditModal(id);
+  },
+
+  /* ---------- 弹窗：拆解任务容器 ---------- */
+  openSplitModal(containerId, presetDate) {
+    const c = this.state.containers.find(x => x.id === containerId);
+    if (!c) return;
+    const targetDate = presetDate || this.state.viewDate;
+    const alreadySplit = ((c.splitHours.find(s => s.date === targetDate) || {}).hours || []);
+
+    const mask = document.createElement('div');
+    mask.className = 'xfx-hy-mask';
+    mask.innerHTML = `
+      <div class="xfx-hy-modal" onclick="event.stopPropagation()">
+        <div class="xfx-hy-modal-head">
+          <div class="xfx-hy-modal-title">拆解为小时</div>
+          <div class="xfx-hy-modal-sub">${this.escapeHtml(c.name)} · 总工期 ${c.totalHours} h · 截止 ${this.dateLabelShort(c.projectDeadline)}</div>
+        </div>
+        <div class="xfx-hy-modal-body">
+          <div class="xfx-hy-field">
+            <label>日期</label>
+            <input type="date" id="xfxHySplitDate" value="${targetDate}">
+          </div>
+          <div class="xfx-hy-field">
+            <label>选择小时（10:00 - 19:00，可多选；冲突只警告不禁用）</label>
+            <div class="xfx-hy-hours" id="xfxHySplitHoursGrid"></div>
+            <div class="xfx-hy-warn" id="xfxHySplitWarn" hidden></div>
+          </div>
+          <div class="xfx-hy-stats" id="xfxHySplitStats">
+            <span>已选 <span class="xfx-hy-num" id="xfxHySplitSelected">0</span> 小时</span>
+            <span>剩余待拆 <span class="xfx-hy-num" id="xfxHySplitRemain">${this.containerRemaining(c)}</span> 小时</span>
+          </div>
+        </div>
+        <div class="xfx-hy-modal-foot">
+          <button class="xfx-hy-btn xfx-hy-btn-ghost" onclick="HourlySchedule.closeModal()">取消</button>
+          <button class="xfx-hy-btn xfx-hy-btn-primary" id="xfxHySplitConfirmBtn">确认拆解</button>
+        </div>
+      </div>`;
+    mask.addEventListener('click', e => { if (e.target === mask) this.closeModal(); });
+    document.body.appendChild(mask);
+
+    const grid = mask.querySelector('#xfxHySplitHoursGrid');
+    const updateStats = () => {
+      const sel = Array.from(grid.querySelectorAll('.xfx-hy-hour-pill.xfx-hy-on')).map(el => +el.dataset.hour);
+      mask.querySelector('#xfxHySplitSelected').textContent = sel.length;
+      mask.querySelector('#xfxHySplitRemain').textContent = this.containerRemaining(c);
+    };
+    const updateWarn = () => {
+      const date = mask.querySelector('#xfxHySplitDate').value;
+      const busy = new Set();
+      this.state.scheduledTasks.forEach(t => {
+        if (t.date === date) for (let h = t.startHour; h < t.endHour; h++) busy.add(h);
+      });
+      const sel = Array.from(grid.querySelectorAll('.xfx-hy-hour-pill.xfx-hy-on')).map(el => +el.dataset.hour);
+      const conflicts = sel.filter(h => busy.has(h));
+      const w = mask.querySelector('#xfxHySplitWarn');
+      if (conflicts.length > 0) {
+        w.textContent = `⚠️ 已选 ${sel.length} 小时中有 ${conflicts.length} 小时与同日期其他任务冲突（保存后时间轴会标红）`;
+        w.hidden = false;
+      } else {
+        w.hidden = true;
+      }
+    };
+
+    for (let h = this.HOUR_START; h < this.HOUR_END + 1; h++) {
+      const pill = document.createElement('div');
+      pill.className = 'xfx-hy-hour-pill';
+      pill.dataset.hour = h;
+      pill.textContent = `${String(h).padStart(2,'0')}:00 — ${String(h+1).padStart(2,'0')}:00`;
+      if (alreadySplit.includes(h)) pill.classList.add('xfx-hy-on');
+      pill.onclick = () => { pill.classList.toggle('xfx-hy-on'); updateStats(); updateWarn(); };
+      grid.appendChild(pill);
+    }
+    updateStats(); updateWarn();
+
+    mask.querySelector('#xfxHySplitDate').onchange = () => {
+      const newDate = mask.querySelector('#xfxHySplitDate').value;
+      const newSplit = ((c.splitHours.find(s => s.date === newDate) || {}).hours || []);
+      Array.from(grid.querySelectorAll('.xfx-hy-hour-pill')).forEach(el => {
+        el.classList.toggle('xfx-hy-on', newSplit.includes(+el.dataset.hour));
+      });
+      updateStats(); updateWarn();
+    };
+
+    mask.querySelector('#xfxHySplitConfirmBtn').onclick = () => {
+      const selected = Array.from(grid.querySelectorAll('.xfx-hy-hour-pill.xfx-hy-on')).map(el => +el.dataset.hour).sort((a, b) => a - b);
+      const date = mask.querySelector('#xfxHySplitDate').value;
+      if (selected.length === 0) { this.closeModal(); return; }
+      const ranges = [];
+      let cur = [selected[0], selected[0] + 1];
+      for (let i = 1; i < selected.length; i++) {
+        if (selected[i] === selected[i - 1] + 1) cur[1] = selected[i] + 1;
+        else { ranges.push(cur); cur = [selected[i], selected[i] + 1]; }
+      }
+      ranges.push(cur);
+
+      const entry = c.splitHours.find(s => s.date === date);
+      if (entry) entry.hours = selected;
+      else c.splitHours.push({ date, hours: selected });
+
+      this.state.scheduledTasks = this.state.scheduledTasks.filter(t => !(t.containerId === c.id && t.date === date));
+      ranges.forEach(([sh, eh]) => {
+        this.state.scheduledTasks.push({
+          id: this.uid(), containerId: c.id, name: c.name.split('-').pop(),
+          projectDeadline: c.projectDeadline, date, startHour: sh, endHour: eh,
+          status: 'todo', isIndependent: false,
+        });
+      });
+      this.refreshStatuses();
+      this.save();
+      this.closeModal();
+      this._renderAll();
+    };
+  },
+
+  /* ---------- 弹窗：编辑任务（二次编辑） ---------- */
+  openTaskEditModal(id) {
+    const t = this.state.scheduledTasks.find(x => x.id === id);
+    if (!t) return;
+    const busyHoursOnDate = (date, excludeId) => {
+      const set = new Set();
+      this.state.scheduledTasks.forEach(o => {
+        if (o.id === excludeId) return;
+        if (o.date === date) for (let h = o.startHour; h < o.endHour; h++) set.add(h);
+      });
+      return set;
+    };
+    const container = t.containerId ? this.state.containers.find(c => c.id === t.containerId) : null;
+    const isIndependent = t.isIndependent;
+    const subtitle = isIndependent ? '独立任务' : `来自容器 · ${this.escapeHtml(container ? container.name : '')}`;
+
+    const mask = document.createElement('div');
+    mask.className = 'xfx-hy-mask';
+    mask.innerHTML = `
+      <div class="xfx-hy-modal" onclick="event.stopPropagation()">
+        <div class="xfx-hy-modal-head">
+          <div class="xfx-hy-modal-title">编辑任务</div>
+          <div class="xfx-hy-modal-sub">${subtitle}</div>
+        </div>
+        <div class="xfx-hy-modal-body">
+          <div class="xfx-hy-field">
+            <label>任务名称</label>
+            <input type="text" id="xfxHyEditName" value="${this.escapeHtml(t.name)}" maxlength="40">
+          </div>
+          <div class="xfx-hy-field">
+            <label>日期</label>
+            <input type="date" id="xfxHyEditDate" value="${t.date}">
+          </div>
+          <div class="xfx-hy-field">
+            <label>开始小时</label>
+            <select id="xfxHyEditStart"></select>
+          </div>
+          <div class="xfx-hy-field">
+            <label>结束小时（超过 19:00 的部分自动处理）</label>
+            <select id="xfxHyEditEnd"></select>
+          </div>
+          <div class="xfx-hy-field">
+            <label>状态</label>
+            <select id="xfxHyEditStatus">
+              <option value="todo">未完成</option>
+              <option value="done">已完成</option>
+            </select>
+          </div>
+          <div class="xfx-hy-warn" id="xfxHyEditWarn" hidden></div>
+        </div>
+        <div class="xfx-hy-modal-foot xfx-hy-modal-foot-split">
+          <button class="xfx-hy-btn xfx-hy-btn-danger" id="xfxHyEditDelete">删除任务</button>
+          <div style="display:flex;gap:8px">
+            <button class="xfx-hy-btn xfx-hy-btn-ghost" onclick="HourlySchedule.closeModal()">取消</button>
+            <button class="xfx-hy-btn xfx-hy-btn-primary" id="xfxHyEditSave">保存</button>
+          </div>
+        </div>
+      </div>`;
+    mask.addEventListener('click', e => { if (e.target === mask) this.closeModal(); });
+    document.body.appendChild(mask);
+
+    const selS = mask.querySelector('#xfxHyEditStart'), selE = mask.querySelector('#xfxHyEditEnd');
+    for (let h = this.HOUR_START; h <= this.END_MAX; h++) {
+      const o1 = document.createElement('option'); o1.value = h; o1.textContent = `${String(h).padStart(2,'0')}:00`;
+      const o2 = document.createElement('option'); o2.value = h; o2.textContent = `${String(h).padStart(2,'0')}:00`;
+      selS.appendChild(o1); selE.appendChild(o2);
+    }
+    selS.value = t.startHour;
+    selE.value = Math.min(t.endHour, this.END_MAX);
+    mask.querySelector('#xfxHyEditStatus').value = t.status;
+
+    const updateWarn = () => {
+      const date = mask.querySelector('#xfxHyEditDate').value;
+      const sh = +selS.value, eh = +selE.value;
+      const warn = mask.querySelector('#xfxHyEditWarn');
+      if (!(sh < eh)) { warn.textContent = '结束小时必须大于开始小时'; warn.hidden = false; return; }
+      const busy = busyHoursOnDate(date, t.id);
+      let conflict = false;
+      for (let h = sh; h < eh; h++) if (busy.has(h)) { conflict = true; break; }
+      if (conflict) warn.textContent = '⚠️ 该时段与同日期其他任务存在重叠（允许保存，会标红提示）';
+      else if (isIndependent && eh > this.EOD_HOUR) {
+        warn.textContent = `ℹ️ 超过 19:00 的 ${eh - this.EOD_HOUR} 小时会自动续接到 ${this.dateLabelShort(this.addDays(date, 1))} 10:00`;
+      } else if (!isIndependent && eh > this.EOD_HOUR) {
+        warn.textContent = 'ℹ️ 容器任务超过 19:00 的部分会被截断丢弃（容器按天排）';
+      } else warn.textContent = '';
+      warn.hidden = !warn.textContent;
+    };
+    selS.onchange = updateWarn;
+    selE.onchange = updateWarn;
+    mask.querySelector('#xfxHyEditDate').onchange = updateWarn;
+    updateWarn();
+
+    mask.querySelector('#xfxHyEditCancel') && (mask.querySelector('#xfxHyEditCancel').onclick = () => this.closeModal());
+    mask.querySelector('#xfxHyEditDelete').onclick = () => {
+      this.openConfirmModal('删除任务', `确定删除「${t.name}」吗？此操作不可撤销。`, () => {
+        this.state.scheduledTasks = this.state.scheduledTasks.filter(x => x.id !== id);
+        if (t.containerId && t.date && t.startHour != null) {
+          const c = this.state.containers.find(x => x.id === t.containerId);
+          if (c) {
+            const entry = c.splitHours.find(s => s.date === t.date);
+            if (entry) {
+              entry.hours = entry.hours.filter(h => h < t.startHour || h >= t.endHour);
+              if (entry.hours.length === 0) c.splitHours = c.splitHours.filter(s => s !== entry);
+            }
+          }
+        }
+        this.refreshStatuses(); this.save(); this._renderAll();
+      });
+    };
+    mask.querySelector('#xfxHyEditSave').onclick = () => {
+      const newName = mask.querySelector('#xfxHyEditName').value.trim();
+      const newDate = mask.querySelector('#xfxHyEditDate').value;
+      const newSh = +selS.value, newEh = +selE.value;
+      const newStatus = mask.querySelector('#xfxHyEditStatus').value;
+      if (!newName) { mask.querySelector('#xfxHyEditName').focus(); return; }
+      if (!(newSh < newEh)) return;
+
+      if (isIndependent && newEh > this.EOD_HOUR) {
+        this.state.scheduledTasks = this.state.scheduledTasks.filter(x => x.id !== id);
+        this.state.scheduledTasks.push({
+          id: this.uid(), containerId: null, name: newName,
+          projectDeadline: null,
+          date: newDate, startHour: newSh, endHour: this.EOD_HOUR,
+          status: newStatus, isIndependent: true,
+        });
+        const overflow = newEh - this.EOD_HOUR;
+        const nextDate = this.addDays(newDate, 1);
+        this.state.scheduledTasks.push({
+          id: this.uid(), containerId: null, name: newName + '（续）',
+          projectDeadline: null,
+          date: nextDate, startHour: this.HOUR_START, endHour: this.HOUR_START + overflow,
+          status: newStatus, isIndependent: true,
+        });
+      } else {
+        const safeEh = Math.min(newEh, this.EOD_HOUR);
+        if (t.containerId) {
+          const c = this.state.containers.find(x => x.id === t.containerId);
+          if (c) {
+            const entry = c.splitHours.find(s => s.date === t.date);
+            if (entry) {
+              entry.hours = entry.hours.filter(h => h < t.startHour || h >= t.endHour);
+              if (entry.hours.length === 0) c.splitHours = c.splitHours.filter(s => s !== entry);
+            }
+            const newEntry = c.splitHours.find(s => s.date === newDate);
+            const newHours = [];
+            for (let h = newSh; h < safeEh; h++) newHours.push(h);
+            if (newHours.length) {
+              if (newEntry) {
+                const merged = new Set([...newEntry.hours, ...newHours]);
+                newEntry.hours = [...merged].sort((a, b) => a - b);
+              } else {
+                c.splitHours.push({ date: newDate, hours: newHours });
+              }
+            }
+            this.refreshStatuses();
+          }
+        }
+        t.name = newName; t.date = newDate; t.startHour = newSh; t.endHour = safeEh; t.status = newStatus;
+      }
+      this.save(); this.closeModal(); this._renderAll();
+    };
+  },
+
+  /* ---------- 弹窗：添加独立任务 ---------- */
+  openAddTaskModal(presetDate, presetHour) {
+    const targetDate = presetDate || this.state.viewDate;
+    const mask = document.createElement('div');
+    mask.className = 'xfx-hy-mask';
+    mask.innerHTML = `
+      <div class="xfx-hy-modal" onclick="event.stopPropagation()">
+        <div class="xfx-hy-modal-head">
+          <div class="xfx-hy-modal-title">+ 添加任务</div>
+          <div class="xfx-hy-modal-sub">独立任务（不属于任何项目层容器）</div>
+        </div>
+        <div class="xfx-hy-modal-body">
+          <div class="xfx-hy-field">
+            <label>任务名称</label>
+            <input type="text" id="xfxHyAddName" placeholder="例如：临时请假 / 突发会议" maxlength="40">
+          </div>
+          <div class="xfx-hy-field">
+            <label>日期</label>
+            <input type="date" id="xfxHyAddDate" value="${targetDate}">
+          </div>
+          <div class="xfx-hy-field">
+            <label>开始小时</label>
+            <select id="xfxHyAddStart"></select>
+          </div>
+          <div class="xfx-hy-field">
+            <label>结束小时</label>
+            <select id="xfxHyAddEnd"></select>
+          </div>
+          <div id="xfxHyAddHint" class="xfx-hy-hint"></div>
+        </div>
+        <div class="xfx-hy-modal-foot">
+          <button class="xfx-hy-btn xfx-hy-btn-ghost" onclick="HourlySchedule.closeModal()">取消</button>
+          <button class="xfx-hy-btn xfx-hy-btn-primary" id="xfxHyAddConfirmBtn">添加</button>
+        </div>
+      </div>`;
+    mask.addEventListener('click', e => { if (e.target === mask) this.closeModal(); });
+    document.body.appendChild(mask);
+
+    const selS = mask.querySelector('#xfxHyAddStart'), selE = mask.querySelector('#xfxHyAddEnd');
+    for (let h = this.HOUR_START; h <= this.END_MAX; h++) {
+      const o1 = document.createElement('option'); o1.value = h; o1.textContent = `${String(h).padStart(2,'0')}:00`;
+      const o2 = document.createElement('option'); o2.value = h; o2.textContent = `${String(h).padStart(2,'0')}:00`;
+      selS.appendChild(o1); selE.appendChild(o2);
+    }
+    selS.value = presetHour || this.HOUR_START;
+    selE.value = (presetHour || this.HOUR_START) + 1;
+
+    const updatePreview = () => {
+      const sh = +selS.value, eh = +selE.value;
+      let hint = '';
+      if (!(sh < eh)) hint = '结束小时必须大于开始小时';
+      else if (eh > this.EOD_HOUR) hint = `超过 19:00 的 ${eh - this.EOD_HOUR} 小时会自动续接到次日 10:00`;
+      mask.querySelector('#xfxHyAddConfirmBtn').disabled = /必须/.test(hint || '');
+      const h = mask.querySelector('#xfxHyAddHint');
+      h.textContent = hint || '';
+      h.style.color = /必须/.test(hint || '') ? 'var(--xfx-conflict)' : 'var(--xfx-text-3)';
+    };
+    selS.onchange = updatePreview;
+    selE.onchange = updatePreview;
+    updatePreview();
+
+    mask.querySelector('#xfxHyAddConfirmBtn').onclick = () => {
+      const name = mask.querySelector('#xfxHyAddName').value.trim();
+      const date = mask.querySelector('#xfxHyAddDate').value;
+      const sh = +selS.value, eh = +selE.value;
+      if (!name) { mask.querySelector('#xfxHyAddName').focus(); return; }
+      if (!(sh < eh)) return;
+      if (eh <= this.EOD_HOUR) {
+        this.state.scheduledTasks.push({
+          id: this.uid(), containerId: null, name,
+          projectDeadline: null,
+          date, startHour: sh, endHour: eh,
+          status: 'todo', isIndependent: true,
+        });
+      } else {
+        this.state.scheduledTasks.push({
+          id: this.uid(), containerId: null, name,
+          projectDeadline: null,
+          date, startHour: sh, endHour: this.EOD_HOUR,
+          status: 'todo', isIndependent: true,
+        });
+        const overflow = eh - this.EOD_HOUR;
+        const nextDate = this.addDays(date, 1);
+        this.state.scheduledTasks.push({
+          id: this.uid(), containerId: null, name: name + '（续）',
+          projectDeadline: null,
+          date: nextDate, startHour: this.HOUR_START, endHour: this.HOUR_START + overflow,
+          status: 'todo', isIndependent: true,
+        });
+      }
+      this.save(); this.closeModal(); this._renderAll();
+    };
+  },
+
+  /* ---------- 弹窗：下班确认 ---------- */
+  openEodModal() {
+    const date = this.state.viewDate;
+    const tasks = this.state.scheduledTasks.filter(t => t.date === date).sort((a, b) => a.startHour - b.startHour);
+    if (tasks.length === 0) {
+      this.openAlertModal('今日无任务', `${this.dateLabelShort(date)} 没有任何已排任务，无需下班确认。`);
+      return;
+    }
+    const localState = tasks.map(t => ({ ...t }));
+    localState.forEach(t => { if (t.status !== 'done') t.status = 'todo'; });
+
+    const mask = document.createElement('div');
+    mask.className = 'xfx-hy-mask';
+    mask.innerHTML = `
+      <div class="xfx-hy-modal xfx-hy-modal-wide" onclick="event.stopPropagation()">
+        <div class="xfx-hy-modal-head">
+          <div class="xfx-hy-modal-title">🌙 下班确认 · ${this.dateLabelShort(date)}</div>
+          <div class="xfx-hy-modal-sub">点击任务右侧方框标记完成 / 未完成</div>
+        </div>
+        <div class="xfx-hy-modal-body">
+          <div class="xfx-hy-eod-summary" id="xfxHyEodSummary"></div>
+          <div class="xfx-hy-eod-list" id="xfxHyEodList"></div>
+        </div>
+        <div class="xfx-hy-modal-foot">
+          <button class="xfx-hy-btn xfx-hy-btn-ghost" onclick="HourlySchedule.closeModal()">取消</button>
+          <button class="xfx-hy-btn xfx-hy-btn-primary" id="xfxHyEodApplyBtn">应用变更</button>
+        </div>
+      </div>`;
+    mask.addEventListener('click', e => { if (e.target === mask) this.closeModal(); });
+    document.body.appendChild(mask);
+
+    const list = mask.querySelector('#xfxHyEodList');
+    const summary = mask.querySelector('#xfxHyEodSummary');
+
+    const buildSummary = () => {
+      const total = localState.length;
+      const done = localState.filter(t => t.status === 'done').length;
+      const undone = total - done;
+      const willDelay = localState.filter(t => t.status !== 'done' && t.containerId).length;
+      const containerIds = [...new Set(localState.filter(t => t.status !== 'done' && t.containerId).map(t => t.containerId))];
+      const overdueAfter = [];
+      containerIds.forEach(cid => {
+        const c = this.state.containers.find(x => x.id === cid);
+        if (!c || !c.projectDeadline) return;
+        const sameContainerTasks = this.state.scheduledTasks.filter(t => t.containerId === cid);
+        const simulated = sameContainerTasks.map(t => {
+          const isThisUndone = localState.find(lt => lt.id === t.id && lt.status !== 'done');
+          if (isThisUndone) return { ...t, date: this.addDays(t.date, 1) };
+          return t;
+        });
+        simulated.sort((a, b) => (a.date === b.date ? a.startHour - b.startHour : a.date < b.date ? -1 : 1));
+        const last = simulated[simulated.length - 1];
+        if (last && last.date > c.projectDeadline) overdueAfter.push({ container: c, lastDate: last.date });
+      });
+      summary.innerHTML = `
+        <div class="xfx-hy-row"><span>📋 当日任务总数</span><span class="xfx-hy-num">${total}</span></div>
+        <div class="xfx-hy-row"><span>✅ 已完成</span><span class="xfx-hy-num" style="color:var(--xfx-accent)">${done}</span></div>
+        <div class="xfx-hy-row"><span>⏳ 未完成</span><span class="xfx-hy-num">${undone}</span></div>
+        <div class="xfx-hy-row"><span>↪ 将顺延到次日</span><span class="xfx-hy-num" style="color:var(--xfx-warning)">${willDelay}</span></div>
+        ${overdueAfter.length ? `
+          <div class="xfx-hy-row xfx-hy-warn-row"><span>⚠️ 顺延后将触发项目预警</span><span class="xfx-hy-num">${overdueAfter.length}</span></div>` : ''}
+      `;
+      return overdueAfter;
+    };
+
+    const buildList = () => {
+      list.innerHTML = localState.map((t, idx) => {
+        const container = t.containerId ? this.state.containers.find(c => c.id === t.containerId) : null;
+        const doneCls = t.status === 'done' ? 'xfx-hy-eod-done' : '';
+        return `
+          <div class="xfx-hy-eod-item ${doneCls}" onclick="HourlySchedule.eodToggle(${idx})">
+            <div class="xfx-hy-check">${t.status === 'done' ? '✓' : ''}</div>
+            <div class="xfx-hy-info">
+              <div class="xfx-hy-name">${this.escapeHtml(t.name)}${container ? '' : ' · <span style="color:var(--xfx-indep)">独立</span>'}</div>
+              <div class="xfx-hy-desc">${container ? `来自「${this.escapeHtml(container.name)}」` : '独立任务'}</div>
+              ${t.containerId && t.status !== 'done' ? `<div class="xfx-hy-delay">↪ 将顺延到 ${this.dateLabelShort(this.addDays(this.state.viewDate, 1))}</div>` : ''}
+            </div>
+            <div class="xfx-hy-time-pill">${String(t.startHour).padStart(2,'0')}:00—${String(t.endHour).padStart(2,'0')}:00</div>
+          </div>`;
+      }).join('');
+    };
+
+    this.eodToggle = (idx) => {
+      if (!this._eodCtx) return;
+      const ctx = this._eodCtx;
+      ctx.localState[idx].status = ctx.localState[idx].status === 'done' ? 'todo' : 'done';
+      ctx.buildList(); ctx.buildSummary();
+    };
+
+    // 把上下文挂到 HourlySchedule 上，让上面 inline onclick 引用的 HourlySchedule.eodToggle(idx) 能找到
+    this._eodCtx = { localState, list, summary, buildList, buildSummary };
+
+    let overdueAfter = buildSummary();
+    buildList();
+
+    mask.querySelector('#xfxHyEodApplyBtn').onclick = () => {
+      localState.forEach(lt => {
+        const t = this.state.scheduledTasks.find(x => x.id === lt.id);
+        if (t) {
+          t.status = lt.status;
+          if (lt.status !== 'done' && t.containerId) t.date = this.addDays(this.state.viewDate, 1);
+        }
+      });
+      this.refreshStatuses(); this.save(); this.closeModal(); this._renderAll();
+      if (overdueAfter.length) {
+        this.openAlertModal('⚠️ 项目预警触发',
+          `以下容器的任务顺延后已超出项目截止日期：<br>${overdueAfter.map(o => `· ${this.escapeHtml(o.container.name)}（预计完成 ${this.dateLabelShort(o.lastDate)}）`).join('<br>')}`);
+      }
+    };
+  },
+
+  /* ---------- 通用弹窗 ---------- */
+  openConfirmModal(title, message, onYes, yesText = '确认', danger = false) {
+    const mask = document.createElement('div');
+    mask.className = 'xfx-hy-mask';
+    mask.innerHTML = `
+      <div class="xfx-hy-modal" style="width:380px" onclick="event.stopPropagation()">
+        <div class="xfx-hy-modal-head"><div class="xfx-hy-modal-title">${this.escapeHtml(title)}</div></div>
+        <div class="xfx-hy-modal-body" style="font-size:13px;color:var(--xfx-text-2)">${this.escapeHtml(message)}</div>
+        <div class="xfx-hy-modal-foot">
+          <button class="xfx-hy-btn xfx-hy-btn-ghost" onclick="HourlySchedule.closeModal()">取消</button>
+          <button class="xfx-hy-btn ${danger ? 'xfx-hy-btn-danger' : 'xfx-hy-btn-primary'}" id="xfxHyConfirmYes">${yesText}</button>
+        </div>
+      </div>`;
+    mask.addEventListener('click', e => { if (e.target === mask) this.closeModal(); });
+    document.body.appendChild(mask);
+    mask.querySelector('#xfxHyConfirmYes').onclick = () => { this.closeModal(); onYes(); };
+  },
+
+  openAlertModal(title, html) {
+    const mask = document.createElement('div');
+    mask.className = 'xfx-hy-mask';
+    mask.innerHTML = `
+      <div class="xfx-hy-modal" style="width:420px" onclick="event.stopPropagation()">
+        <div class="xfx-hy-modal-head"><div class="xfx-hy-modal-title">${title}</div></div>
+        <div class="xfx-hy-modal-body" style="font-size:13px;color:var(--xfx-text-2);line-height:1.7">${html}</div>
+        <div class="xfx-hy-modal-foot">
+          <button class="xfx-hy-btn xfx-hy-btn-primary" onclick="HourlySchedule.closeModal()">知道了</button>
+        </div>
+      </div>`;
+    mask.addEventListener('click', e => { if (e.target === mask) this.closeModal(); });
+    document.body.appendChild(mask);
+  },
+
+  /* ---------- 弹窗：从项目层导入任务容器 ---------- */
+  openImportFromProjectModal() {
+    if (typeof Store === 'undefined' || !Store.data) {
+      this.openAlertModal('数据不可用', '项目层数据未加载，无法导入');
+      return;
+    }
+    const projects = Store.getProjects();
+    if (!projects || projects.length === 0) {
+      this.openAlertModal('暂无项目', '请先在原项目层添加剧集和任务，再来导入容器');
+      return;
+    }
+
+    const mask = document.createElement('div');
+    mask.className = 'xfx-hy-mask';
+    mask.innerHTML = `
+      <div class="xfx-hy-modal xfx-hy-modal-wide" style="width:720px" onclick="event.stopPropagation()">
+        <div class="xfx-hy-modal-head">
+          <div class="xfx-hy-modal-title">从项目层导入任务容器</div>
+          <div class="xfx-hy-modal-sub">勾选项目层任务，每条创建一个日程层容器（默认总工期 1 h，可在弹窗后手动拆解）</div>
+        </div>
+        <div class="xfx-hy-modal-body" style="padding:0">
+          <div class="xfx-hy-imp-tabs" id="xfxHyImpTabs"></div>
+          <div class="xfx-hy-imp-list" id="xfxHyImpList"></div>
+        </div>
+        <div class="xfx-hy-modal-foot xfx-hy-modal-foot-split">
+          <span id="xfxHyImpSummary" style="font-size:12px;color:var(--xfx-text-2)">已选 0 项</span>
+          <div style="display:flex;gap:8px">
+            <button class="xfx-hy-btn xfx-hy-btn-ghost" onclick="HourlySchedule.closeModal()">取消</button>
+            <button class="xfx-hy-btn xfx-hy-btn-primary" id="xfxHyImpCreateBtn" disabled>创建容器</button>
+          </div>
+        </div>
+      </div>`;
+    mask.addEventListener('click', e => { if (e.target === mask) this.closeModal(); });
+    document.body.appendChild(mask);
+
+    const tabsBox = mask.querySelector('#xfxHyImpTabs');
+    const listBox = mask.querySelector('#xfxHyImpList');
+    const summaryEl = mask.querySelector('#xfxHyImpSummary');
+    const createBtn = mask.querySelector('#xfxHyImpCreateBtn');
+
+    const selected = new Set();
+    let activeProject = projects[0].id;
+    const collapsedEps = new Set();
+
+    const renderTabs = () => {
+      tabsBox.innerHTML = projects.map(p => {
+        const epCount = Store.getEpisodes(p.id).length;
+        const taskCount = Store.getEpisodes(p.id).reduce((s, ep) => s + Store.getTasks(ep.id).length, 0);
+        return `
+          <div class="xfx-hy-imp-tab ${p.id === activeProject ? 'xfx-hy-imp-tab-on' : ''}" onclick="HourlySchedule._impShowTab('${p.id}')">
+            <span class="xfx-hy-imp-dot" style="background:${this.escapeHtml(p.color)}"></span>
+            <span>${this.escapeHtml(p.name)}</span>
+            <span class="xfx-hy-imp-tab-count">${epCount} 集 / ${taskCount} 任务</span>
+          </div>`;
+      }).join('');
+    };
+
+    const renderList = () => {
+      const episodes = Store.getEpisodes(activeProject);
+      if (episodes.length === 0) {
+        listBox.innerHTML = '<div class="xfx-hy-empty-tip" style="padding:32px 12px">该项目暂无剧集<br><span style="font-size:11px;color:var(--xfx-text-3)">先去侧边栏"视频项目A/B/图书项目"添加剧集和任务后再来</span></div>';
+        return;
+      }
+      listBox.innerHTML = episodes.map(ep => {
+        const tasks = Store.getTasks(ep.id);
+        const isCollapsed = collapsedEps.has(ep.id);
+        return `
+          <div class="xfx-hy-imp-ep ${isCollapsed ? 'collapsed' : ''}" data-ep="${ep.id}">
+            <div class="xfx-hy-imp-ep-head" onclick="HourlySchedule._impToggleEp('${ep.id}')">
+              <span class="xfx-hy-imp-ep-chevron">▼</span>
+              <span class="xfx-hy-imp-ep-title">${this.escapeHtml(ep.name)}</span>
+              <span class="xfx-hy-imp-ep-count">${tasks.length} 个任务</span>
+              <button class="xfx-hy-imp-ep-all" onclick="event.stopPropagation(); HourlySchedule._impSelectAllInEp('${ep.id}')">全选该剧集</button>
+            </div>
+            <div class="xfx-hy-imp-ep-body">
+              ${tasks.length === 0 ? '<div class="xfx-hy-empty-tip" style="padding:6px">剧集下暂无任务</div>' : tasks.map(t => {
+                const checked = selected.has(t.id);
+                return `
+                  <label class="xfx-hy-imp-task ${checked ? 'xfx-hy-imp-task-on' : ''}">
+                    <input type="checkbox" ${checked ? 'checked' : ''} onclick="HourlySchedule._impToggleTask('${t.id}', this.checked)">
+                    <span class="xfx-hy-imp-task-name">${this.escapeHtml(t.name)}</span>
+                    <span class="xfx-hy-imp-task-meta">📅 ${this.dateLabelShort(t.endDate || t.startDate || this.fmt(new Date()))} · Day ${t.step || '-'}</span>
+                  </label>`;
+              }).join('')}
+            </div>
+          </div>`;
+      }).join('');
+    };
+
+    const updateSummary = () => {
+      const cnt = selected.size;
+      summaryEl.textContent = cnt === 0 ? '已选 0 项' : `已选 ${cnt} 项`;
+      createBtn.disabled = cnt === 0;
+    };
+
+    const refreshAfterToggle = () => {
+      updateSummary();
+      listBox.querySelectorAll('.xfx-hy-imp-task').forEach(el => {
+        const cb = el.querySelector('input');
+        el.classList.toggle('xfx-hy-imp-task-on', cb.checked);
+      });
+    };
+
+    // 临时挂到 HourlySchedule 上，让 inline onclick 找得到；closeModal 时清掉
+    this._impShowTab = (pid) => { activeProject = pid; renderTabs(); renderList(); };
+    this._impToggleEp = (epid) => {
+      if (collapsedEps.has(epid)) collapsedEps.delete(epid); else collapsedEps.add(epid);
+      listBox.querySelector(`[data-ep="${epid}"]`).classList.toggle('collapsed');
+    };
+    this._impToggleTask = (tid, on) => {
+      if (on) selected.add(tid); else selected.delete(tid);
+      refreshAfterToggle();
+    };
+    this._impSelectAllInEp = (epid) => {
+      Store.getTasks(epid).forEach(t => selected.add(t.id));
+      refreshAfterToggle();
+      // 重渲染列表以便 checkbox UI 同步
+      renderList();
+    };
+
+    const origClose = this.closeModal;
+    this.closeModal = () => {
+      this._impShowTab = null;
+      this._impToggleEp = null;
+      this._impToggleTask = null;
+      this._impSelectAllInEp = null;
+      this.closeModal = origClose;
+      origClose.call(this);
+    };
+
+    renderTabs();
+    renderList();
+    updateSummary();
+
+    createBtn.onclick = () => {
+      if (selected.size === 0) return;
+      let added = 0;
+      selected.forEach(taskId => {
+        const task = Store.getTask(taskId);
+        if (!task) return;
+        const project = Store.getProject(task.projectId);
+        const ep = Store.getEpisode(task.episodeId);
+        const projName = project ? project.name : (task.projectId || '');
+        const epName = ep ? ep.name : '';
+        const containerName = epName ? `${projName}-${epName}-${task.name}` : `${projName}-${task.name}`;
+        const newContainer = {
+          id: 'c_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          name: containerName,
+          projectDeadline: task.endDate || task.startDate || this.fmt(new Date()),
+          totalHours: 1,
+          status: 'pending',
+          splitHours: [],
+        };
+        this.state.containers.push(newContainer);
+        added++;
+      });
+      this.refreshStatuses();
+      this.save();
+      this.closeModal();
+      this._renderAll();
+      if (added > 0 && typeof Utils !== 'undefined' && Utils.showToast) {
+        Utils.showToast(`已成功创建 ${added} 个任务容器`, 'success');
+      }
+    };
+  },
+
+  closeModal() {
+    const masks = document.querySelectorAll('.xfx-hy-mask');
+    masks.forEach(m => m.remove());
   },
 };
 
