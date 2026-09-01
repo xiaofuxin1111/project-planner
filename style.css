@@ -166,6 +166,29 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
   border-radius: 2px;
   background: var(--color-primary);
 }
+
+/* 侧边栏区块标题旁的小编辑按钮（如「工作任务 ✏️」） */
+.btn-mini-edit {
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+  font-family: inherit;
+}
+.btn-mini-edit:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
 .sidebar-section:nth-of-type(2) .sidebar-section-title::before { background: #88B4D4; }
 
 .project-filter-item {

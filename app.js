@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.2.0';
+window.__APP_VERSION__ = 'v3.3.0';
 window.__APP_BUILD_DATE__ = '2026-09-01';
 
 /* ===== 配置常量 ===== */
@@ -768,6 +768,15 @@ const Store = {
     if (patch.name !== undefined) u.name = String(patch.name).slice(0, 20) || u.name;
     if (patch.role !== undefined) u.role = String(patch.role).slice(0, 20) || u.role;
     if (patch.avatar !== undefined) u.avatar = String(patch.avatar).slice(0, 4) || u.avatar;
+    this.save();
+  },
+  // 改项目信息：name / description / color。id 不允许改（工作流模板依此定位）。
+  updateProject(id, patch) {
+    const p = this.getProject(id);
+    if (!p) return;
+    if (patch.name !== undefined) p.name = String(patch.name).slice(0, 30) || p.name;
+    if (patch.description !== undefined) p.description = String(patch.description).slice(0, 40);
+    if (patch.color !== undefined) p.color = String(patch.color);
     this.save();
   },
   // 兼容老的单 assigneeId 字段，新数据优先读 assigneeIds 数组
@@ -3593,6 +3602,79 @@ CREATE POLICY "workbench_delete" ON public.workbench
 
     this.show(modal);
   },
+
+  // 项目编辑弹窗：可改项目的名称 / 说明 / 颜色
+  showProjectsEditor() {
+    this.close();
+    const overlay = Utils.el('div', {
+      className: 'modal-overlay',
+      onclick: (e) => { if (e.target === overlay) this.close(); },
+    });
+    const modal = Utils.el('div', { className: 'modal modal-wide' });
+
+    modal.appendChild(Utils.el('div', { className: 'modal-header' }, [
+      Utils.el('div', { className: 'modal-title', textContent: '✎ 编辑项目' }),
+      Utils.el('button', { className: 'modal-close', textContent: '×', onclick: () => this.close() }),
+    ]));
+
+    const body = Utils.el('div', { className: 'modal-body' });
+    body.appendChild(Utils.el('div', {
+      className: 'member-edit-hint',
+      textContent: '修改项目名称 / 说明 / 颜色后，顶部标签栏和侧边栏会立即同步显示。',
+    }));
+
+    const listEl = Utils.el('div', { className: 'member-edit-list' });
+    const refresh = () => {
+      listEl.innerHTML = '';
+      Store.getProjects().forEach(p => {
+        const row = Utils.el('div', { className: 'member-edit-row', style: { gridTemplateColumns: '40px 1fr 1fr' } });
+
+        const color = Utils.el('input', {
+          type: 'color', value: p.color || '#cccccc',
+          title: '颜色',
+          style: { width: '32px', height: '32px', padding: '2px', border: '1px solid var(--border-color)', borderRadius: '6px', background: 'var(--bg-card)', cursor: 'pointer' },
+        });
+        color.oninput = () => Store.updateProject(p.id, { color: color.value });
+        row.appendChild(color);
+
+        const name = Utils.el('input', {
+          type: 'text', value: p.name, maxLength: '30',
+          className: 'member-edit-name', title: '项目名称',
+        });
+        name.oninput = () => Store.updateProject(p.id, { name: name.value.trim() || p.name });
+        row.appendChild(name);
+
+        const desc = Utils.el('input', {
+          type: 'text', value: p.description || '', maxLength: '40',
+          className: 'member-edit-role', title: '说明',
+        });
+        desc.oninput = () => Store.updateProject(p.id, { description: desc.value.trim() });
+        row.appendChild(desc);
+
+        listEl.appendChild(row);
+      });
+    };
+    refresh();
+    body.appendChild(listEl);
+
+    modal.appendChild(body);
+
+    const footer = Utils.el('div', { className: 'modal-footer' });
+    footer.appendChild(Utils.el('button', {
+      className: 'btn btn-primary',
+      textContent: '完成',
+      onclick: () => {
+        Store.save();
+        this.close();
+        Views.render();
+        Utils.showToast('项目信息已更新', 'success');
+      },
+    }));
+    modal.appendChild(footer);
+
+    overlay.appendChild(modal);
+    document.getElementById('modalContainer').appendChild(overlay);
+  },
 };
 
 /* ===== 应用初始化 ===== */
@@ -3763,16 +3845,16 @@ const AuthGate = {
 
   // 成员管理弹窗：可改成员的姓名 / 角色 / 头像（id 不可改，是身份标识）
   showMembersEditor() {
-    this.close();
+    Modals.close();
     const overlay = Utils.el('div', {
       className: 'modal-overlay',
-      onclick: (e) => { if (e.target === overlay) this.close(); },
+      onclick: (e) => { if (e.target === overlay) Modals.close(); },
     });
     const modal = Utils.el('div', { className: 'modal modal-wide' });
 
     modal.appendChild(Utils.el('div', { className: 'modal-header' }, [
       Utils.el('div', { className: 'modal-title', textContent: '✎ 编辑成员' }),
-      Utils.el('button', { className: 'modal-close', textContent: '×', onclick: () => this.close() }),
+      Utils.el('button', { className: 'modal-close', textContent: '×', onclick: () => Modals.close() }),
     ]));
 
     const body = Utils.el('div', { className: 'modal-body' });
@@ -3867,7 +3949,7 @@ const AuthGate = {
       textContent: '完成',
       onclick: () => {
         Store.save();
-        this.close();
+        Modals.close();
         Views.render();
         Utils.showToast('成员信息已更新', 'success');
       },
@@ -3919,7 +4001,13 @@ const App = {
     // 成员编辑（sidebar 底部按钮）
     const membersEditBtn = document.getElementById('membersEditBtn');
     if (membersEditBtn) {
-      membersEditBtn.addEventListener('click', () => Modals.showMembersEditor());
+      membersEditBtn.addEventListener('click', () => AuthGate.showMembersEditor());
+    }
+
+    // 项目编辑（sidebar「工作任务」标题旁的 ✏️ 按钮）
+    const editProjectsBtn = document.getElementById('editProjectsBtn');
+    if (editProjectsBtn) {
+      editProjectsBtn.addEventListener('click', () => Modals.showProjectsEditor());
     }
 
     // 回到今天
