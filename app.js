@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.4.0';
+window.__APP_VERSION__ = 'v3.5.0';
 window.__APP_BUILD_DATE__ = '2026-09-01';
 
 /* ===== 配置常量 ===== */
@@ -4116,9 +4116,10 @@ const HourlySchedule = {
   load() {
     try {
       const raw = localStorage.getItem(this.STORAGE_KEY);
-      if (raw) { this.state = JSON.parse(raw); return; }
-    } catch (e) {}
-    this.state = this.defaultState();
+      if (raw) { this.state = JSON.parse(raw); }
+      else this.state = this.defaultState();
+    } catch (e) { this.state = this.defaultState(); }
+    if (!this.state.viewMode) this.state.viewMode = 'day';
   },
   save() {
     try { localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.state)); }
@@ -4172,6 +4173,16 @@ const HourlySchedule = {
   /* ---------- 派生 ---------- */
   containerSplits(c) { return (c.splitHours || []).reduce((s, x) => s + x.hours.length, 0); },
   containerRemaining(c) { return Math.max(0, c.totalHours - this.containerSplits(c)); },
+  // 来源任务是否已在项目层标记为完成（旧容器无 sourceTaskId 时返回 false）
+  isSourceDone(c) {
+    if (!c.sourceTaskId || typeof Store === 'undefined' || !Store.data) return false;
+    const task = Store.getTask(c.sourceTaskId);
+    return !!(task && task.status === 'done');
+  },
+  // 待拆解池中可见的容器（排除来源任务已完成的）
+  visibleContainers() {
+    return this.state.containers.filter(c => !this.isSourceDone(c));
+  },
   refreshStatuses() {
     this.state.containers.forEach(c => {
       const split = this.containerSplits(c);
@@ -4208,7 +4219,7 @@ const HourlySchedule = {
   },
   calcWarnings() {
     const out = [];
-    this.state.containers.forEach(c => {
+    this.visibleContainers().forEach(c => {
       if (!c.projectDeadline) return;
       const tasks = this.state.scheduledTasks.filter(t => t.containerId === c.id);
       if (tasks.length === 0) {
@@ -4247,6 +4258,10 @@ const HourlySchedule = {
         </div>
         <div class="xfx-hy-spacer"></div>
         <div class="xfx-hy-date-nav">
+          <div class="xfx-hy-view-toggle" id="xfxHyViewToggle" title="切换日 / 周视图">
+            <button data-mode="day">日</button>
+            <button data-mode="week">周</button>
+          </div>
           <button id="xfxHyPrevDay" title="前一天">‹</button>
           <div class="xfx-hy-date-label" id="xfxHyDateLabel"></div>
           <button id="xfxHyNextDay" title="后一天">›</button>
@@ -4285,13 +4300,21 @@ const HourlySchedule = {
     return root;
   },
 
-  _renderAll() { this._renderContainers(); this._renderTimeline(); this._renderAlert(); },
+  _renderAll() { this._syncViewToggle(); this._renderContainers(); this._renderTimeline(); this._renderAlert(); },
+
+  _syncViewToggle() {
+    if (!this._root) return;
+    this._root.querySelectorAll('#xfxHyViewToggle button').forEach(b => {
+      b.classList.toggle('on', b.dataset.mode === (this.state.viewMode || 'day'));
+    });
+  },
 
   _renderContainers() {
     if (!this._root) return;
     const root = this._root.querySelector('#xfxHyGroups');
     const groups = {};
-    this.state.containers.forEach(c => {
+    const hiddenDone = this.state.containers.length - this.visibleContainers().length;
+    this.visibleContainers().forEach(c => {
       const k = this.groupKey(c.name);
       (groups[k] = groups[k] || []).push(c);
     });
@@ -4308,7 +4331,10 @@ const HourlySchedule = {
           <div class="xfx-hy-group-body">${items.map(c => this._containerCard(c)).join('')}</div>
         </div>`;
     }).join('');
-    root.innerHTML = html || '<div class="xfx-hy-empty-tip">暂无待拆解任务</div>';
+    root.innerHTML = html
+      || (hiddenDone > 0
+        ? `<div class="xfx-hy-empty-tip">暂无待拆解任务<br><span style="font-size:11px;color:var(--xfx-text-3)">${hiddenDone} 个容器因项目层任务已完成而自动隐藏</span></div>`
+        : '<div class="xfx-hy-empty-tip">暂无待拆解任务</div>');
   },
 
   toggleGroup(g) {
@@ -4345,12 +4371,14 @@ const HourlySchedule = {
         </div>
         <div class="xfx-hy-c-actions">
           <button class="xfx-hy-btn xfx-hy-btn-ghost" onclick="HourlySchedule.openSplitModal('${c.id}')">拆解为小时</button>
+          <button class="xfx-hy-btn xfx-hy-btn-ghost xfx-hy-btn-remove" title="从待拆解列表移除" onclick="HourlySchedule.openContainerDeleteModal('${c.id}')">🗑 移除</button>
         </div>
       </div>`;
   },
 
   _renderTimeline() {
     if (!this._root) return;
+    if ((this.state.viewMode || 'day') === 'week') { this._renderWeekTimeline(); return; }
     const grid = this._root.querySelector('#xfxHyTlGrid');
     const date = this.state.viewDate;
     const tasks = this.state.scheduledTasks.filter(t => t.date === date);
@@ -4395,6 +4423,85 @@ const HourlySchedule = {
       : '今日尚无任务';
   },
 
+  /* ---------- 周视图渲染 ---------- */
+  _renderWeekTimeline() {
+    if (!this._root) return;
+    const grid = this._root.querySelector('#xfxHyTlGrid');
+    const date = this.state.viewDate;
+    const d = this.parseDate(date);
+    const dow = (d.getDay() + 6) % 7; // 周一 = 0
+    const weekStart = this.addDays(date, -dow);
+    const days = Array.from({ length: 7 }, (_, i) => this.addDays(weekStart, i));
+    const today = this.fmt(new Date());
+    const wk = ['一', '二', '三', '四', '五', '六', '日'];
+    const H = 56; // 与日视图保持一致的小时行高
+
+    let total = 0, cnt = 0;
+    const conflictIds = new Set();
+
+    const headCells = days.map(ds => {
+      const dd = this.parseDate(ds);
+      return `<div class="xfx-hy-wk-day ${ds === today ? 'is-today' : ''}">
+        <span class="xfx-hy-wk-dow">周${wk[(dd.getDay() + 6) % 7]}</span>
+        <span class="xfx-hy-wk-date">${dd.getMonth() + 1}/${dd.getDate()}</span>
+      </div>`;
+    }).join('');
+
+    const labels = Array.from({ length: this.HOUR_END - this.HOUR_START + 1 }, (_, i) =>
+      `<div>${String(this.HOUR_START + i).padStart(2, '0')}:00</div>`).join('');
+
+    const cols = days.map(ds => {
+      const tasks = this.state.scheduledTasks.filter(t => t.date === ds);
+      const conflicts = this.calcConflicts(ds);
+      tasks.forEach(t => {
+        cnt++;
+        total += t.endHour - t.startHour;
+        if (conflicts.has(t.id)) conflictIds.add(t.id);
+      });
+      const cells = Array.from({ length: this.HOUR_END - this.HOUR_START + 1 }, (_, i) => {
+        const h = this.HOUR_START + i;
+        return `<div class="xfx-hy-hour-cell" data-hour="${h}"
+             ondragover="HourlySchedule.onHourDragOver(event)" ondragleave="HourlySchedule.onHourDragLeave(event)"
+             ondrop="HourlySchedule.onWeekHourDrop(event, '${ds}')"></div>`;
+      }).join('');
+      const blocks = tasks.map(t => {
+        const top = (t.startHour - this.HOUR_START) * H;
+        const height = Math.max(24, (t.endHour - t.startHour) * H - 4);
+        const cls = ['xfx-hy-tb', 'xfx-hy-tb-mini'];
+        if (t.isIndependent) cls.push('xfx-hy-tb-indep');
+        if (t.status === 'done') cls.push('xfx-hy-tb-done');
+        if (conflicts.has(t.id)) cls.push('xfx-hy-tb-conflict');
+        return `
+          <div class="${cls.join(' ')}"
+               style="top:${top + 2}px; height:${height}px"
+               onclick="HourlySchedule.onTaskClick(event, '${t.id}')"
+               title="${this.dateLabelShort(ds)} · 点击编辑 · ${this.escapeHtml(t.name)}">
+            <div class="xfx-hy-tb-name">${this.escapeHtml(t.name)}</div>
+            <div class="xfx-hy-tb-time">${String(t.startHour).padStart(2, '0')}-${String(t.endHour).padStart(2, '0')}</div>
+          </div>`;
+      }).join('');
+      return `<div class="xfx-hy-wk-col ${ds === today ? 'is-today' : ''}" data-date="${ds}">${cells}${blocks}</div>`;
+    }).join('');
+
+    grid.innerHTML = `
+      <div class="xfx-hy-wk">
+        <div class="xfx-hy-wk-head"><div class="xfx-hy-hour-label"></div>${headCells}</div>
+        <div class="xfx-hy-wk-body">
+          <div class="xfx-hy-wk-labels">${labels}</div>
+          <div class="xfx-hy-wk-cols">${cols}</div>
+        </div>
+      </div>`;
+
+    const weekEnd = days[6];
+    const rangeLabel = `${this.dateLabelShort(weekStart)} — ${this.dateLabelShort(weekEnd)}`;
+    this._root.querySelector('#xfxHyDayTitle').textContent = rangeLabel;
+    this._root.querySelector('#xfxHyDayMeta').textContent = `周视图 · ${d.getFullYear()} 年`;
+    this._root.querySelector('#xfxHyDateLabel').textContent = rangeLabel;
+    this._root.querySelector('#xfxHyStat').textContent = cnt
+      ? `本周 ${cnt} 个任务 · 共 ${total} 小时${conflictIds.size ? ' · ' + conflictIds.size + ' 个冲突' : ''}`
+      : '本周尚无任务';
+  },
+
   _renderAlert() {
     if (!this._root) return;
     const warnings = this.calcWarnings();
@@ -4408,9 +4515,18 @@ const HourlySchedule = {
 
   _bindEvents() {
     if (!this._root) return;
-    this._root.querySelector('#xfxHyPrevDay').onclick = () => { this.state.viewDate = this.addDays(this.state.viewDate, -1); this.save(); this._renderAll(); };
-    this._root.querySelector('#xfxHyNextDay').onclick = () => { this.state.viewDate = this.addDays(this.state.viewDate, 1); this.save(); this._renderAll(); };
+    const step = () => (this.state.viewMode === 'week' ? 7 : 1);
+    this._root.querySelector('#xfxHyPrevDay').onclick = () => { this.state.viewDate = this.addDays(this.state.viewDate, -step()); this.save(); this._renderAll(); };
+    this._root.querySelector('#xfxHyNextDay').onclick = () => { this.state.viewDate = this.addDays(this.state.viewDate, step()); this.save(); this._renderAll(); };
     this._root.querySelector('#xfxHyToday').onclick = () => { this.state.viewDate = this.fmt(new Date()); this.save(); this._renderAll(); };
+    this._root.querySelectorAll('#xfxHyViewToggle button').forEach(b => {
+      b.onclick = () => {
+        if (this.state.viewMode === b.dataset.mode) return;
+        this.state.viewMode = b.dataset.mode;
+        this.save();
+        this._renderAll();
+      };
+    });
     this._root.querySelector('#xfxHyAddBtn').onclick = () => this.openAddTaskModal();
     this._root.querySelector('#xfxHyEodBtn').onclick = () => this.openEodModal();
     this._root.querySelector('#xfxHyImportBtn').onclick = () => this.openImportFromProjectModal();
@@ -4435,11 +4551,60 @@ const HourlySchedule = {
     e.currentTarget.classList.remove('drop-hover');
     if (this._dragContainerId) this.openSplitModal(this._dragContainerId, this.state.viewDate);
   },
+  onWeekHourDrop(e, date) {
+    e.preventDefault();
+    e.currentTarget.classList.remove('drop-hover');
+    if (this._dragContainerId) {
+      this.state.viewDate = date;
+      this.openSplitModal(this._dragContainerId, date);
+    }
+  },
 
   /* ---------- 任务块点击 ---------- */
   onTaskClick(e, id) {
     e.stopPropagation();
     this.openTaskEditModal(id);
+  },
+
+  /* ---------- 弹窗：移除任务容器 ---------- */
+  openContainerDeleteModal(containerId) {
+    const c = this.state.containers.find(x => x.id === containerId);
+    if (!c) return;
+    const scheduled = this.state.scheduledTasks.filter(t => t.containerId === c.id);
+    const splitCount = this.containerSplits(c);
+
+    const mask = document.createElement('div');
+    mask.className = 'xfx-hy-mask';
+    mask.innerHTML = `
+      <div class="xfx-hy-modal" style="width:440px" onclick="event.stopPropagation()">
+        <div class="xfx-hy-modal-head">
+          <div class="xfx-hy-modal-title">移除任务容器</div>
+        </div>
+        <div class="xfx-hy-modal-body" style="font-size:13px;color:var(--xfx-text-2);line-height:1.8">
+          确定要从待拆解列表移除：<br>
+          <strong style="color:var(--xfx-text-1)">${this.escapeHtml(c.name)}</strong>
+          ${splitCount > 0 ? `<br><span style="color:var(--xfx-conflict)">⚠️ 该容器已拆解 ${splitCount} 小时、日程表上已排 ${scheduled.length} 个小时块，移除后将一并删除。</span>` : '<br>该容器尚未拆解任何小时，移除不影响日程表。'}
+          <br><span style="font-size:11px;color:var(--xfx-text-3)">注：移除不会删除项目层的原任务，之后仍可重新导入。</span>
+        </div>
+        <div class="xfx-hy-modal-foot">
+          <button class="xfx-hy-btn xfx-hy-btn-ghost" onclick="HourlySchedule.closeModal()">取消</button>
+          <button class="xfx-hy-btn xfx-hy-btn-danger" id="xfxHyDelConfirmBtn">确认移除</button>
+        </div>
+      </div>`;
+    mask.addEventListener('click', e => { if (e.target === mask) this.closeModal(); });
+    document.body.appendChild(mask);
+
+    mask.querySelector('#xfxHyDelConfirmBtn').onclick = () => {
+      this.state.containers = this.state.containers.filter(x => x.id !== c.id);
+      this.state.scheduledTasks = this.state.scheduledTasks.filter(t => t.containerId !== c.id);
+      this.refreshStatuses();
+      this.save();
+      this.closeModal();
+      this._renderAll();
+      if (typeof Utils !== 'undefined' && Utils.showToast) {
+        Utils.showToast('已移除任务容器', 'success');
+      }
+    };
   },
 
   /* ---------- 弹窗：拆解任务容器 ---------- */
@@ -4973,7 +5138,7 @@ const HourlySchedule = {
       <div class="xfx-hy-modal xfx-hy-modal-wide" style="width:720px" onclick="event.stopPropagation()">
         <div class="xfx-hy-modal-head">
           <div class="xfx-hy-modal-title">从项目层导入任务容器</div>
-          <div class="xfx-hy-modal-sub">勾选项目层任务，每条创建一个日程层容器（默认总工期 1 h，可在弹窗后手动拆解）</div>
+          <div class="xfx-hy-modal-sub">勾选项目层任务，每条创建一个日程层容器（默认总工期 1 h，可在弹窗后手动拆解）；已完成的任务置灰不可选</div>
         </div>
         <div class="xfx-hy-modal-body" style="padding:0">
           <div class="xfx-hy-imp-tabs" id="xfxHyImpTabs"></div>
@@ -5002,12 +5167,14 @@ const HourlySchedule = {
     const renderTabs = () => {
       tabsBox.innerHTML = projects.map(p => {
         const epCount = Store.getEpisodes(p.id).length;
-        const taskCount = Store.getEpisodes(p.id).reduce((s, ep) => s + Store.getTasks(ep.id).length, 0);
+        const allTasks = Store.getEpisodes(p.id).reduce((s, ep) => s + Store.getTasks(ep.id).length, 0);
+        const doneCount = Store.getEpisodes(p.id).reduce((s, ep) => s + Store.getTasks(ep.id).filter(t => t.status === 'done').length, 0);
+        const taskCount = allTasks - doneCount;
         return `
           <div class="xfx-hy-imp-tab ${p.id === activeProject ? 'xfx-hy-imp-tab-on' : ''}" onclick="HourlySchedule._impShowTab('${p.id}')">
             <span class="xfx-hy-imp-dot" style="background:${this.escapeHtml(p.color)}"></span>
             <span>${this.escapeHtml(p.name)}</span>
-            <span class="xfx-hy-imp-tab-count">${epCount} 集 / ${taskCount} 任务</span>
+            <span class="xfx-hy-imp-tab-count">${epCount} 集 / 可导入 ${taskCount} 任务${doneCount ? ` · 已完成 ${doneCount}` : ''}</span>
           </div>`;
       }).join('');
     };
@@ -5032,7 +5199,13 @@ const HourlySchedule = {
             <div class="xfx-hy-imp-ep-body">
               ${tasks.length === 0 ? '<div class="xfx-hy-empty-tip" style="padding:6px">剧集下暂无任务</div>' : tasks.map(t => {
                 const checked = selected.has(t.id);
-                return `
+                const isDone = t.status === 'done';
+                return isDone ? `
+                  <div class="xfx-hy-imp-task xfx-hy-imp-task-done" title="项目层已标记为完成，无需再拆解">
+                    <input type="checkbox" disabled>
+                    <span class="xfx-hy-imp-task-name">${this.escapeHtml(t.name)}</span>
+                    <span class="xfx-hy-imp-task-meta">✅ 已完成 · 无需拆解</span>
+                  </div>` : `
                   <label class="xfx-hy-imp-task ${checked ? 'xfx-hy-imp-task-on' : ''}">
                     <input type="checkbox" ${checked ? 'checked' : ''} onclick="HourlySchedule._impToggleTask('${t.id}', this.checked)">
                     <span class="xfx-hy-imp-task-name">${this.escapeHtml(t.name)}</span>
@@ -5069,7 +5242,7 @@ const HourlySchedule = {
       refreshAfterToggle();
     };
     this._impSelectAllInEp = (epid) => {
-      Store.getTasks(epid).forEach(t => selected.add(t.id));
+      Store.getTasks(epid).forEach(t => { if (t.status !== 'done') selected.add(t.id); });
       refreshAfterToggle();
       // 重渲染列表以便 checkbox UI 同步
       renderList();
@@ -5095,6 +5268,7 @@ const HourlySchedule = {
       selected.forEach(taskId => {
         const task = Store.getTask(taskId);
         if (!task) return;
+        if (task.status === 'done') return; // 已完成任务不再导入待拆解
         const project = Store.getProject(task.projectId);
         const ep = Store.getEpisode(task.episodeId);
         const projName = project ? project.name : (task.projectId || '');
@@ -5103,6 +5277,7 @@ const HourlySchedule = {
         const newContainer = {
           id: 'c_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
           name: containerName,
+          sourceTaskId: task.id,
           projectDeadline: task.endDate || task.startDate || this.fmt(new Date()),
           totalHours: 1,
           status: 'pending',

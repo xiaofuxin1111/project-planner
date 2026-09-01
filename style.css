@@ -2330,6 +2330,102 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
   100% { transform: translateX(0); }
 }
 
+/* 日 / 周视图切换 */
+.xfx-hy-view-toggle {
+  display: flex;
+  border: 1px solid var(--xfx-border);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-right: 6px;
+}
+.xfx-hy-view-toggle button {
+  border: none;
+  background: var(--xfx-bg-card);
+  color: var(--xfx-text-2);
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.xfx-hy-view-toggle button + button { border-left: 1px solid var(--xfx-border-light); }
+.xfx-hy-view-toggle button.on {
+  background: var(--xfx-accent);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+/* 周视图 */
+.xfx-hy-wk-head {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--xfx-border);
+  background: var(--xfx-bg-card);
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+.xfx-hy-wk-day {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 8px 0;
+  border-left: 1px solid var(--xfx-border-light);
+}
+.xfx-hy-wk-day.is-today { background: var(--xfx-bg-soft); }
+.xfx-hy-wk-dow { font-size: 11px; color: var(--xfx-text-3); }
+.xfx-hy-wk-date { font-size: 13px; font-weight: 600; color: var(--xfx-text-1); font-variant-numeric: tabular-nums; }
+.xfx-hy-wk-day.is-today .xfx-hy-wk-dow,
+.xfx-hy-wk-day.is-today .xfx-hy-wk-date { color: var(--xfx-accent); }
+.xfx-hy-wk-body { display: flex; position: relative; }
+.xfx-hy-wk-labels { width: var(--xfx-hour-label-w); flex-shrink: 0; }
+.xfx-hy-wk-labels div {
+  height: var(--xfx-hour-h);
+  font-size: 11px; color: var(--xfx-text-3);
+  padding-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.xfx-hy-wk-cols { flex: 1; display: flex; }
+.xfx-hy-wk-col {
+  flex: 1;
+  position: relative;
+  border-left: 1px solid var(--xfx-border-light);
+  display: flex;
+  flex-direction: column;
+}
+.xfx-hy-wk-col:last-child { border-right: 1px solid var(--xfx-border-light); }
+.xfx-hy-wk-col.is-today { background: rgba(136, 180, 212, 0.06); }
+.xfx-hy-wk-col .xfx-hy-hour-cell {
+  flex: none;
+  height: var(--xfx-hour-h);
+  border-left: none;
+  border-bottom: 1px solid var(--xfx-border-light);
+}
+.xfx-hy-wk-col .xfx-hy-hour-cell:last-child { border-bottom: 1px dashed var(--xfx-border); }
+.xfx-hy-tb-mini {
+  padding: 3px 6px;
+  gap: 1px;
+  border-radius: 6px;
+  border-left-width: 3px;
+  left: 3px;
+  right: 3px;
+}
+.xfx-hy-tb-mini .xfx-hy-tb-name { font-size: 11px; line-height: 1.25; }
+.xfx-hy-tb-mini .xfx-hy-tb-time { font-size: 10px; }
+
+/* 导入弹窗：已完成任务置灰 */
+.xfx-hy-imp-task-done {
+  opacity: 0.55;
+  cursor: default;
+  background: var(--xfx-bg-soft);
+}
+.xfx-hy-imp-task-done .xfx-hy-imp-task-name { text-decoration: line-through; }
+
+/* 容器移除按钮 */
+.xfx-hy-btn-remove { color: var(--xfx-conflict); }
+.xfx-hy-btn-remove:hover { border-color: var(--xfx-conflict); }
+
 /* 弹窗 */
 .xfx-hy-mask {
   position: fixed; inset: 0;
