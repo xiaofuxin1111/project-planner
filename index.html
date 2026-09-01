@@ -3,8 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>团队日程工作台</title>
-  <link rel="stylesheet" href="style.css?v=20260828-1">
+  <meta name="app-version" content="v3.0.0">
+  <meta name="app-build-date" content="2026-09-01">
+  <title>团队日程工作台 · v3.0.0</title>
+  <link rel="stylesheet" href="style.css?v=20260901-v3">
 </head>
 <body>
   <div id="app">
@@ -56,7 +58,7 @@
             <select id="currentUserSelect"></select>
           </div>
         </div>
-        <button class="btn-members-edit" id="membersEditBtn" title="编辑所有成员的名字 / 角色 / 头像">✎ 编辑成员</button>
+        <button class="btn-members-edit" id="membersEditBtn" title="录入或修改每个成员的真名/角色/头像">📝 录入/修改真名</button>
       </div>
     </aside>
 
@@ -92,6 +94,34 @@
 
   <!-- Supabase SDK（多人同步 PostgreSQL + Realtime） -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="app.js?v=20260828-1"></script>
+  <script src="app.js?v=20260901-v3"></script>
+
+  <!-- 版本号 chip：右下角小浮窗，便于对照"现在跑的是哪个版本" -->
+  <div id="versionChip" title="当前版本" style="
+    position: fixed; right: 10px; bottom: 10px; z-index: 50;
+    padding: 4px 10px; font-size: 11px; font-family: -apple-system, BlinkMacSystemFont, monospace;
+    background: rgba(28,28,30,0.86); color: #fff; border-radius: 999px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.18); cursor: pointer; user-select: none;
+    display: none;
+  ">
+    v3.0.0
+  </div>
+  <script>
+    // 显示版本号 chip（页面所有 JS 执行完毕后）
+    (function() {
+      var v = (typeof window.__APP_VERSION__ !== 'undefined') ? window.__APP_VERSION__ : 'v?';
+      var c = document.getElementById('versionChip');
+      if (c) {
+        c.textContent = v;
+        c.style.display = 'block';
+        c.addEventListener('click', function() {
+          // 点击显示完整 build info
+          alert('应用版本信息\n\n版本号：' + v +
+                '\n构建日期：' + ((window.__APP_BUILD_DATE__ || '?')) +
+                '\n项目：TeamFlow 团队日程工作台（小福馨日程扩展）');
+        });
+      }
+    })();
+  </script>
 </body>
 </html>

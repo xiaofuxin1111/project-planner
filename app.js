@@ -2,6 +2,10 @@
    团队日程工作台（TeamFlow）- 应用核心逻辑
    ============================================ */
 
+/* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
+window.__APP_VERSION__ = 'v3.0.0';
+window.__APP_BUILD_DATE__ = '2026-09-01';
+
 /* ===== 配置常量 ===== */
 
 // 项目颜色
@@ -828,14 +832,14 @@ const Store = {
   initSeedData() {
     this.data = {
       users: [
-        { id: 'u1', name: '成员1', role: '负责人', avatar: '👩‍💼' },
-        { id: 'u2', name: '成员2', role: '成员', avatar: '🧑‍💻' },
-        { id: 'u3', name: '成员3', role: '成员', avatar: '👤' },
-        { id: 'u4', name: '成员4', role: '成员', avatar: '👤' },
-        { id: 'u5', name: '成员5', role: '外部协作', avatar: '🎬' },
-        { id: 'u6', name: '成员6', role: '外部协作', avatar: '🎬' },
-        { id: 'u7', name: '成员7', role: '外部协作', avatar: '🎬' },
-        { id: 'u8', name: '成员8', role: '合作方', avatar: '📹' },
+        { id: 'u1', name: '小福馨', role: '负责人', avatar: '🌸' },
+        { id: 'u2', name: 'Echo', role: '成员', avatar: '🦋' },
+        { id: 'u3', name: 'Annie', role: '成员', avatar: '🌷' },
+        { id: 'u4', name: '小张', role: '成员', avatar: '🌿' },
+        { id: 'u5', name: '小林', role: '外部协作', avatar: '🎬' },
+        { id: 'u6', name: '阿伟', role: '外部协作', avatar: '🎥' },
+        { id: 'u7', name: '小王', role: '外部协作', avatar: '📷' },
+        { id: 'u8', name: '导演', role: '合作方', avatar: '🎞️' },
       ],
       projects: [
         { id: 'p1', name: '视频项目A', color: '#E8929F', description: '短视频 / 内容创作主线', type: 'video' },
@@ -1160,7 +1164,7 @@ const Conflict = {
 
 /* ===== 视图渲染层 ===== */
 const Views = {
-  currentView: 'schedule',  // schedule | gantt | analysis
+  currentView: 'hourly',  // schedule | hourly | gantt | analysis
   currentTab: 'p1',         // p1 | p2 | p3 | schedule_u1 | schedule_u2
   calendarDate: new Date(),
   statusFilter: 'all',
@@ -3512,15 +3516,41 @@ const AuthGate = {
     refresh();
     body.appendChild(listEl);
 
-    // 快捷预设：批量把 u1 / u2 改成「小福馨」「echo」
+    // 快捷预设：批量把 8 个成员全部填上真名（覆盖式）
     const presetBar = Utils.el('div', { className: 'member-edit-presets' });
+
+    // 「一键全员默认名」按钮 — 把所有 8 个人都填上真名（覆盖当前输入框）
+    const allPresetsBtn = Utils.el('button', {
+      className: 'btn btn-primary member-edit-preset-btn',
+      style: { width: '100%', marginBottom: '12px', height: '34px', fontWeight: 600 },
+      textContent: '✨ 一键填好全员默认真名（覆盖）',
+      onclick: () => {
+        const allPresets = [
+          { id: 'u1', name: '小福馨', avatar: '🌸', role: '负责人' },
+          { id: 'u2', name: 'Echo', avatar: '🦋', role: '成员' },
+          { id: 'u3', name: 'Annie', avatar: '🌷', role: '成员' },
+          { id: 'u4', name: '小张', avatar: '🌿', role: '成员' },
+          { id: 'u5', name: '小林', avatar: '🎬', role: '外部协作' },
+          { id: 'u6', name: '阿伟', avatar: '🎥', role: '外部协作' },
+          { id: 'u7', name: '小王', avatar: '📷', role: '外部协作' },
+          { id: 'u8', name: '导演', avatar: '🎞️', role: '合作方' },
+        ];
+        allPresets.forEach(p => Store.updateUser(p.id, p));
+        Utils.showToast('全员名字已批量填好', 'success');
+        refresh();
+      },
+    });
+    presetBar.appendChild(allPresetsBtn);
+
+    // 单成员预设按钮
     [
       { id: 'u1', name: '小福馨', avatar: '🌸', role: '负责人' },
-      { id: 'u2', name: 'echo', avatar: '🦋', role: '成员' },
+      { id: 'u2', name: 'Echo', avatar: '🦋', role: '成员' },
+      { id: 'u3', name: 'Annie', avatar: '🌷', role: '成员' },
     ].forEach(p => {
       presetBar.appendChild(Utils.el('button', {
         className: 'btn btn-ghost member-edit-preset-btn',
-        textContent: `把 ${p.id} 改成「${p.name}」`,
+        textContent: `${p.id}→「${p.name}」`,
         onclick: () => {
           Store.updateUser(p.id, { name: p.name, avatar: p.avatar, role: p.role });
           Utils.showToast(`${p.id} → ${p.name}`, 'success');
