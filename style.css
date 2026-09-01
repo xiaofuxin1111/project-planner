@@ -1975,7 +1975,11 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
    - 变量定义在 .xfx-hy-root 上，避免污染 :root
    ============================================ */
 
-.xfx-hy-root {
+/* 变量作用域同时覆盖「根视图 .xfx-hy-root」和「弹窗 .xfx-hy-mask」：
+   弹窗是挂到 document.body 上的，脱离 .xfx-hy-root，若只在 .xfx-hy-root 上定义变量，
+   弹窗里 var(--xfx-bg-card) 等会取不到值 → 背景透明、字看不清。 */
+.xfx-hy-root,
+.xfx-hy-mask {
   /* 本模块专用变量 */
   --xfx-bg-page: #FAFAF8;
   --xfx-bg-card: #FFFFFF;

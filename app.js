@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.3.0';
+window.__APP_VERSION__ = 'v3.4.0';
 window.__APP_BUILD_DATE__ = '2026-09-01';
 
 /* ===== 配置常量 ===== */
@@ -389,6 +389,9 @@ const CloudSync = {
         if (!this._snapshot) this._snapshot = {};
       }
 
+      // 幂等改名迁移（旧默认名→新名），在推送前执行，改动会随 pushNow 上云
+      Store.applyProjectRenames();
+
       // 把本地尚未上云的改动（含首次种子数据）推上去
       await this.pushNow();
       try { localStorage.setItem('teamflow_synced_once', '1'); } catch (e) {}
@@ -722,6 +725,7 @@ const Store = {
       const raw = localStorage.getItem(this.STORAGE_KEY);
       if (raw) {
         this.data = JSON.parse(raw);
+        if (this.applyProjectRenames()) this.saveLocal();
         return;
       }
     } catch (e) { console.error('Load error:', e); }
@@ -778,6 +782,18 @@ const Store = {
     if (patch.description !== undefined) p.description = String(patch.description).slice(0, 40);
     if (patch.color !== undefined) p.color = String(patch.color);
     this.save();
+  },
+  // 幂等改名迁移：把旧默认名（视频项目A/B）统一改成新名（小福馨IP/涛哥IP）。
+  // 只对「仍叫旧默认名」的项目生效，用户手动改过的名字不会被覆盖。返回是否有改动。
+  applyProjectRenames() {
+    let changed = false;
+    const rename = (id, from, to) => {
+      const p = this.getProject(id);
+      if (p && p.name === from) { p.name = to; changed = true; }
+    };
+    rename('p1', '视频项目A', '小福馨IP');
+    rename('p2', '视频项目B', '涛哥IP');
+    return changed;
   },
   // 兼容老的单 assigneeId 字段，新数据优先读 assigneeIds 数组
   getTaskAssigneeIds(task) {
@@ -1100,8 +1116,8 @@ const Store = {
         { id: 'u8', name: '导演', role: '合作方', avatar: '🎞️' },
       ],
       projects: [
-        { id: 'p1', name: '视频项目A', color: '#E8929F', description: '短视频 / 内容创作主线', type: 'video' },
-        { id: 'p2', name: '视频项目B', color: '#7EC4A8', description: '孵化 / 合作账号内容', type: 'video' },
+        { id: 'p1', name: '小福馨IP', color: '#E8929F', description: '短视频 / 内容创作主线', type: 'video' },
+        { id: 'p2', name: '涛哥IP', color: '#7EC4A8', description: '孵化 / 合作账号内容', type: 'video' },
         { id: 'p3', name: '图书项目', color: '#E5C088', description: '书籍撰写项目', type: 'book' },
       ],
       episodes: [],
@@ -4999,7 +5015,7 @@ const HourlySchedule = {
     const renderList = () => {
       const episodes = Store.getEpisodes(activeProject);
       if (episodes.length === 0) {
-        listBox.innerHTML = '<div class="xfx-hy-empty-tip" style="padding:32px 12px">该项目暂无剧集<br><span style="font-size:11px;color:var(--xfx-text-3)">先去侧边栏"视频项目A/B/图书项目"添加剧集和任务后再来</span></div>';
+        listBox.innerHTML = '<div class="xfx-hy-empty-tip" style="padding:32px 12px">该项目暂无剧集<br><span style="font-size:11px;color:var(--xfx-text-3)">先去侧边栏"小福馨IP / 涛哥IP / 图书项目"添加剧集和任务后再来</span></div>';
         return;
       }
       listBox.innerHTML = episodes.map(ep => {
