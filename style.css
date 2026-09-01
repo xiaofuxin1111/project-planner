@@ -2203,7 +2203,7 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 }
 .xfx-hy-tl-grid {
   position: relative;
-  padding: 12px 24px 32px;
+  padding: 0 24px 32px;
 }
 
 .xfx-hy-hour-row {

@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.0.0';
+window.__APP_VERSION__ = 'v3.1.0';
 window.__APP_BUILD_DATE__ = '2026-09-01';
 
 /* ===== 配置常量 ===== */
@@ -255,11 +255,13 @@ const CloudSync = {
   ROW_ID: 'state-v1',
   POLL_INTERVAL_MS: 5000,
   CONFIG_KEY: 'teamflow_supabase_config',
+  LOCAL_CODE_KEY: 'teamflow_access_code_local',
   app: null, db: null, pollTimer: null,
   status: 'offline',          // offline | connecting | online
   pushTimer: null,
   onRemoteChange: null,
   clientId: null,
+  teamCode: null,
   lastServerRev: 0,
   enabled: typeof window !== 'undefined' && typeof window.supabase !== 'undefined',
 
@@ -288,6 +290,45 @@ const CloudSync = {
     try { localStorage.removeItem(this.CONFIG_KEY); } catch (e) {}
   },
 
+  // 团队邀请码（本地缓存，作为云端读写口令的请求头 x-team-code）
+  getLocalCode() {
+    try {
+      const c = localStorage.getItem(this.LOCAL_CODE_KEY);
+      if (c) return c;
+      // 兼容旧数据：从已同步的本地缓存里读出邀请码并迁移过来
+      const metaCode = (Store.data && Store.data.meta && Store.data.meta.accessCode) || '';
+      if (metaCode) { this.setLocalCode(metaCode); return metaCode; }
+    } catch (e) {}
+    return '';
+  },
+  setLocalCode(code) {
+    try { localStorage.setItem(this.LOCAL_CODE_KEY, String(code || '')); } catch (e) {}
+  },
+  setTeamCode(code) {
+    this.teamCode = String(code || '');
+    this.setLocalCode(this.teamCode);
+  },
+
+  // 验证邀请码：能否用该口令读到云端数据（读到即正确）
+  async verifyCode(code) {
+    if (!this.enabled) return { ok: true, state: null };   // SDK 未加载：不阻塞，走本机模式
+    const cfg = this.getConfig();
+    if (!cfg) return { ok: true, state: null };            // 还没配置云端：不阻塞
+    this.setTeamCode(code);
+    this.app = window.supabase.createClient(cfg.url, cfg.key, {
+      auth: { persistSession: true, autoRefreshToken: true },
+      global: { headers: { 'x-team-code': this.teamCode } },
+    });
+    this.db = this.app;
+    try {
+      const state = await this.fetchOnce();
+      return { ok: !!state, state };
+    } catch (e) {
+      console.warn('verifyCode error:', e);
+      return { ok: false, state: null };
+    }
+  },
+
   // 初始化：读取配置 → 匿名登录 → 拉云端 → 决定应用还是上传 → 开 5 秒轮询
   async init(onRemoteChange) {
     this.onRemoteChange = onRemoteChange;
@@ -311,8 +352,10 @@ const CloudSync = {
 
     try {
       this.setStatus('connecting');
+      this.teamCode = this.getLocalCode();
       this.app = window.supabase.createClient(cfg.url, cfg.key, {
-        auth: { persistSession: true, autoRefreshToken: true }
+        auth: { persistSession: true, autoRefreshToken: true },
+        global: { headers: this.teamCode ? { 'x-team-code': this.teamCode } : {} },
       });
       this.db = this.app; // Supabase client 本身就具备 .from().select() 接口
 
@@ -427,7 +470,7 @@ const CloudSync = {
       Store.data.meta = meta;
 
       // 把整个状态塞到 JSONB 列 data（列名不能用 PG 保留字 state），id 固定以支持 upsert
-      const row = { id: this.ROW_ID, data: Store.data, updated_at: meta.updatedAt, updated_by: meta.updatedBy, client_id: this.clientId };
+      const row = { id: this.ROW_ID, data: Store.data, team_code: this.teamCode || null, updated_at: meta.updatedAt, updated_by: meta.updatedBy, client_id: this.clientId };
       const { error } = await this.db.from(this.TABLE)
         .upsert(row, { onConflict: 'id' });
       if (error) {
@@ -1199,7 +1242,7 @@ const Views = {
   syncHourlyNavVisibility() {
     const item = document.getElementById('hourlyNavItem');
     if (!item || !Store || !Store.data) return;
-    const allowed = Store.data.currentUser === 'u1';
+    const allowed = ['u1', 'u2'].includes(Store.data.currentUser);
     item.style.display = allowed ? '' : 'none';
     if (!allowed && this.currentView === 'hourly') {
       this.currentView = 'schedule';
@@ -1326,8 +1369,8 @@ const Views = {
     const user = Store.getCurrentUser();
     return Utils.el('div', { className: 'empty-state' }, [
       Utils.el('div', { className: 'empty-state-icon', textContent: '🔒' }),
-      Utils.el('div', { className: 'empty-state-text', textContent: `「日程（小时）」模块仅对负责人（u1）开放，当前用户 ${user ? user.name : ''} 无权限` }),
-      Utils.el('div', { className: 'empty-state-hint', textContent: '切换到"成员1（负责人）"后即可使用', style: { marginTop: '12px', fontSize: '12px', color: 'var(--text-secondary)' } }),
+      Utils.el('div', { className: 'empty-state-text', textContent: `「日程（小时）」模块仅对前两位成员开放，当前用户 ${user ? user.name : ''} 无权限` }),
+      Utils.el('div', { className: 'empty-state-hint', textContent: '切换到"成员1（负责人）"或"成员2"后即可使用', style: { marginTop: '12px', fontSize: '12px', color: 'var(--text-secondary)' } }),
     ]);
   },
 
@@ -2757,15 +2800,27 @@ const Modals = {
     const SQL_TEXT = `CREATE TABLE IF NOT EXISTS public.workbench (
   id TEXT PRIMARY KEY,
   data JSONB NOT NULL,
+  team_code TEXT,
   updated_at TIMESTAMPTZ DEFAULT now(),
   updated_by TEXT,
   client_id TEXT
 );
 ALTER TABLE public.workbench ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "workbench_all" ON public.workbench
-  FOR ALL TO anon, authenticated
-  USING (true) WITH CHECK (true);
-GRANT ALL ON public.workbench TO anon, authenticated;`;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.workbench TO anon, authenticated;
+-- 只有携带正确 x-team-code 请求头（团队邀请码）的请求才能读写
+CREATE POLICY "workbench_select" ON public.workbench
+  FOR SELECT TO anon, authenticated
+  USING (team_code IS NOT NULL AND team_code = current_setting('request.headers', true)::json->>'x-team-code');
+CREATE POLICY "workbench_insert" ON public.workbench
+  FOR INSERT TO anon, authenticated
+  WITH CHECK (team_code IS NOT NULL AND team_code = current_setting('request.headers', true)::json->>'x-team-code');
+CREATE POLICY "workbench_update" ON public.workbench
+  FOR UPDATE TO anon, authenticated
+  USING (team_code IS NOT NULL AND team_code = current_setting('request.headers', true)::json->>'x-team-code')
+  WITH CHECK (team_code IS NOT NULL AND team_code = current_setting('request.headers', true)::json->>'x-team-code');
+CREATE POLICY "workbench_delete" ON public.workbench
+  FOR DELETE TO anon, authenticated
+  USING (team_code IS NOT NULL AND team_code = current_setting('request.headers', true)::json->>'x-team-code');`;
 
     body.appendChild(Utils.el('p', {
       style: { fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.7' },
@@ -3360,79 +3415,117 @@ const AuthGate = {
     overlay.appendChild(card);
     document.body.appendChild(overlay);
 
-    const hasCode = !!this.accessCode();
-
     const step2 = this.renderIdentityStep(onPass, overlay);
+    card.appendChild(step2);
 
-    let step1;
-    if (hasCode) {
-      // 已有邀请码：老成员输入口令进入
-      const tryCode = (input, errEl) => {
-        if (input.value.trim() === this.accessCode()) {
-          step1.style.display = 'none';
-          step2.style.display = 'block';
+    // 默认模式：本地或已同步数据里有邀请码 → 「输入口令」；否则「首次设置」
+    let mode = (this.accessCode() || CloudSync.getLocalCode()) ? 'enter' : 'set';
+    let step1 = null;
+
+    const goIdentity = () => {
+      if (step1) step1.style.display = 'none';
+      step2.style.display = 'block';
+    };
+    const switchMode = (m) => { mode = m; renderStep(); };
+
+    const renderStep = () => {
+      if (step1) step1.remove();
+      step1 = (mode === 'enter')
+        ? this._renderEnterStep(switchMode, goIdentity, card)
+        : this._renderSetStep(switchMode, goIdentity);
+      card.insertBefore(step1, step2);
+      const inp = step1.querySelector('input');
+      if (inp) setTimeout(() => inp.focus(), 100);
+    };
+
+    renderStep();
+  },
+
+  // 老成员：输入已有邀请码进入（用「能否读到云端数据」来验证口令）
+  _renderEnterStep(switchMode, goIdentity, card) {
+    const errEl = Utils.el('div', { className: 'auth-err' });
+    const input = Utils.el('input', {
+      className: 'auth-input', type: 'password',
+      placeholder: '请输入团队邀请码', autocomplete: 'off',
+    });
+    const btn = Utils.el('button', { className: 'btn btn-primary auth-btn', textContent: '进入工作台' });
+    const submit = async () => {
+      const code = input.value.trim();
+      if (!code) { errEl.textContent = '请输入邀请码'; return; }
+      btn.disabled = true; btn.textContent = '验证中…';
+      CloudSync.setTeamCode(code);
+      try {
+        const v = await CloudSync.verifyCode(code);
+        if (v.ok) {
+          if (v.state) { Store.data = v.state; Store.saveLocal(); }
+          try { localStorage.setItem(this.KEY, '1'); } catch (e) {}
+          goIdentity();
         } else {
           errEl.textContent = '邀请码不正确，请向团队管理员索取';
           card.classList.remove('shake');
-          void card.offsetWidth; // 重置动画
+          void card.offsetWidth;
           card.classList.add('shake');
           input.select();
         }
-      };
-      const errEl = Utils.el('div', { className: 'auth-err' });
-      const input = Utils.el('input', {
-        className: 'auth-input', type: 'password',
-        placeholder: '请输入团队邀请码', autocomplete: 'off',
-      });
-      const submit = () => tryCode(input, errEl);
-      input.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
-      const btn = Utils.el('button', { className: 'btn btn-primary auth-btn', textContent: '进入工作台' });
-      btn.addEventListener('click', submit);
-      step1 = Utils.el('div', { className: 'auth-step' }, [
-        Utils.el('div', { className: 'auth-logo', textContent: '🌸' }),
-        Utils.el('div', { className: 'auth-title', textContent: '团队工作台' }),
-        Utils.el('div', { className: 'auth-sub', textContent: '本工具仅限团队内部使用' }),
-        input, btn, errEl,
-      ]);
-      setTimeout(() => input.focus(), 100);
-    } else {
-      // 首次使用：设置团队邀请码（第一个打开的人即管理员）
-      const errEl = Utils.el('div', { className: 'auth-err' });
-      const input1 = Utils.el('input', {
-        className: 'auth-input', type: 'password',
-        placeholder: '设置团队邀请码（至少 4 位）', autocomplete: 'off',
-      });
-      const input2 = Utils.el('input', {
-        className: 'auth-input', type: 'password',
-        placeholder: '再输入一次确认', autocomplete: 'off',
-      });
-      const submit = () => {
-        const code = input1.value.trim();
-        if (code.length < 4) { errEl.textContent = '邀请码至少 4 位'; return; }
-        if (code !== input2.value.trim()) { errEl.textContent = '两次输入不一致'; return; }
-        // 写入 Store.meta 并立即上云，团队成员凭此口令进入
-        if (!Store.data.meta) Store.data.meta = {};
-        Store.data.meta.accessCode = code;
-        Store.save();
-        CloudSync.pushNow();
-        Utils.showToast(`邀请码已设置，请告知团队成员`, 'success');
-        step1.style.display = 'none';
-        step2.style.display = 'block';
-      };
-      input2.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
-      const btn = Utils.el('button', { className: 'btn btn-primary auth-btn', textContent: '保存并进入' });
-      btn.addEventListener('click', submit);
-      step1 = Utils.el('div', { className: 'auth-step' }, [
-        Utils.el('div', { className: 'auth-logo', textContent: '🌸' }),
-        Utils.el('div', { className: 'auth-title', textContent: '欢迎使用团队工作台' }),
-        Utils.el('div', { className: 'auth-sub', textContent: '首次使用：请设置一个团队邀请码，成员凭此进入' }),
-        input1, input2, btn, errEl,
-      ]);
-      setTimeout(() => input1.focus(), 100);
-    }
+      } finally {
+        btn.disabled = false; btn.textContent = '进入工作台';
+      }
+    };
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+    btn.addEventListener('click', submit);
+    const toggle = Utils.el('button', {
+      className: 'auth-toggle',
+      style: { marginTop: '10px', fontSize: '12px', color: 'var(--text-secondary)', textDecoration: 'underline', cursor: 'pointer' },
+      textContent: '首次使用？设置团队邀请码',
+      onclick: () => switchMode('set'),
+    });
+    return Utils.el('div', { className: 'auth-step' }, [
+      Utils.el('div', { className: 'auth-logo', textContent: '🌸' }),
+      Utils.el('div', { className: 'auth-title', textContent: '团队工作台' }),
+      Utils.el('div', { className: 'auth-sub', textContent: '本工具仅限团队内部使用' }),
+      input, btn, errEl, toggle,
+    ]);
+  },
 
-    card.appendChild(step1);
-    card.appendChild(step2);
+  // 首个使用者：设置团队邀请码（写入数据并作为云端读写口令）
+  _renderSetStep(switchMode, goIdentity) {
+    const errEl = Utils.el('div', { className: 'auth-err' });
+    const input1 = Utils.el('input', {
+      className: 'auth-input', type: 'password',
+      placeholder: '设置团队邀请码（至少 4 位）', autocomplete: 'off',
+    });
+    const input2 = Utils.el('input', {
+      className: 'auth-input', type: 'password',
+      placeholder: '再输入一次确认', autocomplete: 'off',
+    });
+    const btn = Utils.el('button', { className: 'btn btn-primary auth-btn', textContent: '保存并进入' });
+    const submit = () => {
+      const code = input1.value.trim();
+      if (code.length < 4) { errEl.textContent = '邀请码至少 4 位'; return; }
+      if (code !== input2.value.trim()) { errEl.textContent = '两次输入不一致'; return; }
+      if (!Store.data.meta) Store.data.meta = {};
+      Store.data.meta.accessCode = code;
+      CloudSync.setTeamCode(code);   // 关键：写入本地并作为云端读写请求头
+      Store.save();
+      CloudSync.pushNow();
+      try { localStorage.setItem(this.KEY, '1'); } catch (e) {}
+      Utils.showToast(`邀请码已设置，请告知团队成员`, 'success');
+      goIdentity();
+    };
+    input2.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+    btn.addEventListener('click', submit);
+    const toggle = Utils.el('button', {
+      className: 'auth-toggle',
+      style: { marginTop: '10px', fontSize: '12px', color: 'var(--text-secondary)', textDecoration: 'underline', cursor: 'pointer' },
+      textContent: '已有邀请码？直接进入',
+      onclick: () => switchMode('enter'),
+    });
+    return Utils.el('div', { className: 'auth-step' }, [
+      Utils.el('div', { className: 'auth-logo', textContent: '🌸' }),
+      Utils.el('div', { className: 'auth-title', textContent: '欢迎使用团队工作台' }),
+      Utils.el('div', { className: 'auth-sub', textContent: '首次使用：请设置一个团队邀请码，成员凭此进入' }),
+      input1, input2, btn, errEl, toggle,
+    ]);
   },
 
   // ---- 第二步：选择身份 ----
@@ -3689,7 +3782,7 @@ const App = {
 /* ============================================
    小福馨日程模块（HourlySchedule）
    - 独立于 Store，使用独立 localStorage key (xfx_hourly_v1)
-   - 仅对 currentUser === 'u1' 显示入口（其他用户导航项隐藏）
+   - 仅对前两位成员（u1 / u2）显示入口（其他用户导航项隐藏）
    - 入口视图：Views.currentView = 'hourly'
    - 单 mount：返回一个 DOM 节点挂到 #viewContainer
    ============================================ */
@@ -3705,7 +3798,7 @@ const HourlySchedule = {
   _dragContainerId: null,
 
   /* ---------- 入口判定 ---------- */
-  isAllowed() { return Store && Store.data && Store.data.currentUser === 'u1'; },
+  isAllowed() { return Store && Store.data && ['u1', 'u2'].includes(Store.data.currentUser); },
 
   /* ---------- 数据持久化 ---------- */
   load() {
@@ -3824,7 +3917,7 @@ const HourlySchedule = {
     const cuName = (cu && cu.name) || '小福馨';
     const cuAvatar = (cu && cu.avatar) || '🌸';
     const root = document.createElement('div');
-    root.className = 'xfx-hy-view';
+    root.className = 'xfx-hy-root xfx-hy-view';
     root.innerHTML = `
       <div class="xfx-hy-alert" id="xfxHyAlert" hidden>
         <span class="xfx-hy-alert-ic">⚠️</span>
