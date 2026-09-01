@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.1.0';
+window.__APP_VERSION__ = 'v3.2.0';
 window.__APP_BUILD_DATE__ = '2026-09-01';
 
 /* ===== 配置常量 ===== */
@@ -244,25 +244,28 @@ const Utils = {
 };
 
 /* ===== 云端同步层（Supabase PostgreSQL + 5 秒轮询） =====
-   策略：整个工作台状态作为云端一行存储（id=state-v1），5 秒轮询拉取；
-   多人编辑为"后写覆盖"，配合 clientId 抑制自己的回声。
+   策略：把工作台拆成「逐条实体」存储——每个 user/project/episode/task 各占一行，
+   cfg 与「日程（小时）」各占一行；按实体级 updatedAt 做 last-writer-wins 合并。
+   这样两人同时改不同条目互不覆盖，改同一条目才按「谁新用谁」解决。
+   删除通过「墓碑行」传播，clientId 用来抑制自己的回声。
    API 与 postgREST 完全兼容（Supabase 是 postgREST 鼻祖）。
 
    ⚠️ 开源版说明：数据库连接信息不再硬编码，首次使用时会弹出配置向导，
    配置保存在浏览器 localStorage，团队每个成员各自配置一次即可。 */
 const CloudSync = {
   TABLE: 'workbench',
-  ROW_ID: 'state-v1',
+  LEGACY_ROW_ID: 'state-v1',
   POLL_INTERVAL_MS: 5000,
   CONFIG_KEY: 'teamflow_supabase_config',
   LOCAL_CODE_KEY: 'teamflow_access_code_local',
+  SNAPSHOT_KEY: 'teamflow_snapshot_v2',
   app: null, db: null, pollTimer: null,
   status: 'offline',          // offline | connecting | online
   pushTimer: null,
   onRemoteChange: null,
   clientId: null,
   teamCode: null,
-  lastServerRev: 0,
+  _snapshot: null,
   enabled: typeof window !== 'undefined' && typeof window.supabase !== 'undefined',
 
   // 读取本地保存的 Supabase 连接配置
@@ -309,6 +312,12 @@ const CloudSync = {
     this.setLocalCode(this.teamCode);
   },
 
+  now() { return new Date().toISOString(); },
+  currentUserName() {
+    try { return (Store.getCurrentUser() && Store.getCurrentUser().name) || '未知'; }
+    catch (e) { return '未知'; }
+  },
+
   // 验证邀请码：能否用该口令读到云端数据（读到即正确）
   async verifyCode(code) {
     if (!this.enabled) return { ok: true, state: null };   // SDK 未加载：不阻塞，走本机模式
@@ -321,15 +330,16 @@ const CloudSync = {
     });
     this.db = this.app;
     try {
-      const state = await this.fetchOnce();
-      return { ok: !!state, state };
+      const rows = await this.fetchAll();
+      if (rows.length > 0) this._applyRemoteRows(rows, false);
+      return { ok: rows.length > 0, state: Store.data };
     } catch (e) {
       console.warn('verifyCode error:', e);
       return { ok: false, state: null };
     }
   },
 
-  // 初始化：读取配置 → 匿名登录 → 拉云端 → 决定应用还是上传 → 开 5 秒轮询
+  // 初始化：读取配置 → 匿名登录 → 迁移旧数据 → 拉全量逐条合并 → 推本地差异 → 开 5 秒轮询
   async init(onRemoteChange) {
     this.onRemoteChange = onRemoteChange;
     try {
@@ -344,7 +354,6 @@ const CloudSync = {
 
     const cfg = this.getConfig();
     if (!cfg) {
-      // 首次使用：弹出配置向导，让用户填自己的 Supabase 项目
       this.setStatus('offline');
       Modals.showCloudConfig();
       return;
@@ -357,31 +366,33 @@ const CloudSync = {
         auth: { persistSession: true, autoRefreshToken: true },
         global: { headers: this.teamCode ? { 'x-team-code': this.teamCode } : {} },
       });
-      this.db = this.app; // Supabase client 本身就具备 .from().select() 接口
+      this.db = this.app;
 
-      // Supabase 匿名登录：默认 anon key 已是匿名身份；若需要 user 身份进行 RLS，再 signInAnonymously
-      const { data: sess, error: sessErr } = await this.app.auth.getSession();
-      console.log('[CloudSync] getSession =', sess ? 'has session' : 'no session', sessErr);
+      // Supabase 匿名登录
+      const { data: sess } = await this.app.auth.getSession().catch(() => ({}));
       if (!sess || !sess.session) {
-        try {
-          const { data: anonRes, error: anonErr } = await this.app.auth.signInAnonymously();
-          console.log('[CloudSync] signInAnonymously =', anonRes, anonErr);
-        } catch (e2) { console.warn('[CloudSync] signInAnonymously skip', e2); }
+        try { await this.app.auth.signInAnonymously(); } catch (e2) { /* ignore */ }
       }
 
-      const cloudState = await this.fetchOnce();
-      if (cloudState && cloudState.users) {
-        Store.data = cloudState;
-        Store.saveLocal();
-        this.lastServerRev = (cloudState.meta && cloudState.meta.rev) || 0;
-        if (this.onRemoteChange) this.onRemoteChange();
-        this.setStatus('online');
+      this._snapshot = this._loadSnapshot();
+
+      // 兼容旧数据：老版本「整包单行 state-v1」→ 拆成逐条实体行
+      await this._migrateLegacyIfNeeded();
+
+      const rows = await this.fetchAll();
+      if (rows.length > 0 && !this._snapshot) {
+        // 全新设备且云端已有数据：以云端为准覆盖本地种子（避免两边各自生成随机种子导致重复）
+        this._applyAuthoritative(rows);
+        this._snapshot = this._buildSnapshot();
       } else {
-        await this.pushNow();
-        this.lastServerRev = (Store.data.meta && Store.data.meta.rev) || 0;
-        this.setStatus('online');
+        if (rows.length > 0) this._applyRemoteRows(rows, false);
+        if (!this._snapshot) this._snapshot = {};
       }
 
+      // 把本地尚未上云的改动（含首次种子数据）推上去
+      await this.pushNow();
+      try { localStorage.setItem('teamflow_synced_once', '1'); } catch (e) {}
+      this.setStatus('online');
       this.startPolling();
     } catch (e) {
       console.error('CloudSync init error:', e);
@@ -394,33 +405,224 @@ const CloudSync = {
     }
   },
 
-  // 一次性拉取云端最新一行（轮询和首次都用）
-  async fetchOnce() {
-    if (!this.db) return null;
+  // 一次性拉取全表（每行 = 一个实体：user/project/episode/task/cfg/hourly）
+  async fetchAll() {
+    if (!this.db) return [];
     try {
-      // CloudBase rdb = postgREST 风格：select 永远返回数组；用 limit(1) 安全取单行
-      // 列名 state 是 PostgreSQL 保留字 → 改用 data
-      const { data, error } = await this.db.from(this.TABLE)
-        .select('*')
-        .eq('id', this.ROW_ID)
-        .limit(1);
+      const { data, error } = await this.db.from(this.TABLE).select('*');
       if (error) {
-        // 展开错误对象进 Toast
         const dump = JSON.stringify(error, Object.getOwnPropertyNames(error), 2);
         throw new Error('SELECT 400: ' + dump);
       }
-      if (!data || data.length === 0) return null;
-      const row = data[0];
-      // 行结构来自 SELECT *，可能是 { id, data: {...}, updated_at, ... }
-      // 优先取 data 列，否则整行视为状态体
-      const state = (row.data !== undefined && row.data !== null) ? row.data : row;
-      if (!state || typeof state !== 'object') return null;
-      const cloned = { ...state };
-      delete cloned.id;
-      return cloned;
+      return (data || []).map(row => ({
+        id: row.id,
+        data: (row.data && typeof row.data === 'object') ? { ...row.data } : {},
+        client_id: row.client_id,
+        updated_at: row.updated_at,
+        updated_by: row.updated_by,
+      }));
     } catch (e) {
       throw e;
     }
+  },
+
+  // 兼容迁移：把旧版「整包单行 state-v1」拆成逐条实体行
+  async _migrateLegacyIfNeeded() {
+    if (!this.db) return;
+    let legacy = null;
+    try {
+      const { data } = await this.db.from(this.TABLE).select('*').eq('id', this.LEGACY_ROW_ID).limit(1);
+      if (data && data.length) legacy = data[0];
+    } catch (e) { return; }
+    if (!legacy) return;
+    const old = (legacy.data !== undefined && legacy.data !== null) ? legacy.data : legacy;
+    if (!old || typeof old !== 'object') return;
+    const ts = this.now();
+    const name = (old.meta && old.meta.updatedBy) || '迁移';
+    const rows = [];
+    const put = (rid, obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      obj.updatedAt = obj.updatedAt || ts;
+      obj.updatedBy = obj.updatedBy || name;
+      rows.push({ id: rid, data: obj, team_code: this.teamCode || null, updated_at: obj.updatedAt, updated_by: obj.updatedBy, client_id: this.clientId });
+    };
+    (old.users || []).forEach(u => put('user:' + u.id, u));
+    (old.projects || []).forEach(p => put('project:' + p.id, p));
+    (old.episodes || []).forEach(e => put('episode:' + e.id, e));
+    (old.tasks || []).forEach(t => put('task:' + t.id, t));
+    put('cfg:main', {
+      workflowDefaults: old.workflowDefaults || {},
+      cascadeHistory: old.cascadeHistory || [],
+      accessCode: (old.meta && old.meta.accessCode) || '',
+      updatedAt: ts, updatedBy: name,
+    });
+    if (rows.length) {
+      const { error } = await this.db.from(this.TABLE).upsert(rows, { onConflict: 'id' });
+      if (error) { console.warn('migrate upsert error:', error); return; }
+    }
+    await this.db.from(this.TABLE).delete().eq('id', this.LEGACY_ROW_ID);
+  },
+
+  // 构建「实体键 → 实体对象」映射（快照与差异对比的基础）
+  _buildRecords() {
+    const rec = {};
+    const d = Store.data || {};
+    (d.users || []).forEach(u => { rec['user:' + u.id] = u; });
+    (d.projects || []).forEach(p => { rec['project:' + p.id] = p; });
+    (d.episodes || []).forEach(e => { rec['episode:' + e.id] = e; });
+    (d.tasks || []).forEach(t => { rec['task:' + t.id] = t; });
+    rec['cfg:main'] = {
+      workflowDefaults: d.workflowDefaults || {},
+      cascadeHistory: d.cascadeHistory || [],
+      accessCode: (d.meta && d.meta.accessCode) || '',
+    };
+    const h = (typeof HourlySchedule !== 'undefined' && HourlySchedule.state) || null;
+    if (h) rec['hourly:state'] = { containers: h.containers || [], scheduledTasks: h.scheduledTasks || [] };
+    return rec;
+  },
+
+  // 去掉同步用元数据字段，只比较业务内容
+  _stripMeta(obj) {
+    if (!obj || typeof obj !== 'object') return obj;
+    const out = {};
+    for (const k in obj) {
+      if (k === 'updatedAt' || k === 'updatedBy' || k === 'rev' || k === 'clientId') continue;
+      out[k] = obj[k];
+    }
+    return out;
+  },
+  _recStr(obj) { return JSON.stringify(this._stripMeta(obj)); },
+
+  _buildSnapshot() {
+    const snap = {};
+    const rec = this._buildRecords();
+    Object.keys(rec).forEach(k => { snap[k] = this._recStr(rec[k]); });
+    return snap;
+  },
+  _loadSnapshot() {
+    try { const raw = localStorage.getItem(this.SNAPSHOT_KEY); return raw ? JSON.parse(raw) : null; }
+    catch (e) { return null; }
+  },
+  _saveSnapshot() {
+    try { localStorage.setItem(this.SNAPSHOT_KEY, JSON.stringify(this._snapshot || {})); } catch (e) {}
+  },
+
+  _persistHourly() {
+    if (typeof HourlySchedule === 'undefined' || !HourlySchedule.state) return;
+    try { localStorage.setItem(HourlySchedule.STORAGE_KEY, JSON.stringify(HourlySchedule.state)); } catch (e) {}
+  },
+
+  // 全新设备：用云端实体重建本地（丢弃本地种子，避免随机种子重复）
+  _applyAuthoritative(rows) {
+    const d = Store.data;
+    d.users = []; d.projects = []; d.episodes = []; d.tasks = [];
+    d.workflowDefaults = {}; d.cascadeHistory = [];
+    if (!d.meta) d.meta = {};
+    rows.forEach(row => {
+      if (!row || !row.data || row.data.deleted) return;
+      const rid = row.id || ''; const data = row.data;
+      if (rid.indexOf('user:') === 0) d.users.push(data);
+      else if (rid.indexOf('project:') === 0) d.projects.push(data);
+      else if (rid.indexOf('episode:') === 0) d.episodes.push(data);
+      else if (rid.indexOf('task:') === 0) d.tasks.push(data);
+      else if (rid === 'cfg:main') {
+        d.workflowDefaults = data.workflowDefaults || {};
+        d.cascadeHistory = data.cascadeHistory || [];
+        d.meta.accessCode = data.accessCode || '';
+        d.meta.updatedAt = data.updatedAt || '';
+        d.meta.updatedBy = data.updatedBy || '';
+      } else if (rid === 'hourly:state' && typeof HourlySchedule !== 'undefined') {
+        if (!HourlySchedule.state) HourlySchedule.load();
+        HourlySchedule.state.containers = data.containers || [];
+        HourlySchedule.state.scheduledTasks = data.scheduledTasks || [];
+        HourlySchedule.state.updatedAt = data.updatedAt || '';
+        HourlySchedule.state.updatedBy = data.updatedBy || '';
+      }
+    });
+    Store.saveLocal();
+    this._persistHourly();
+  },
+
+  // 逐条合并远端实体到本地（LWW：谁的 updatedAt 新用谁的）。返回是否有实际变化
+  _applyRemoteRows(rows, showToast) {
+    let changed = false;
+    let firstName = null;
+    const d = Store.data;
+    if (!d) return false;
+    const snap = this._snapshot || (this._snapshot = {});
+    const note = (name) => { changed = true; if (!firstName) firstName = name || '队友'; };
+
+    const mergeArray = (arr, id, remote, key) => {
+      if (!arr) return;
+      const remoteTs = remote.updatedAt || '';
+      const idx = arr.findIndex(x => x.id === id);
+      if (remote.deleted) {
+        if (idx >= 0 && ((arr[idx].updatedAt || '') <= remoteTs)) {
+          arr.splice(idx, 1);
+          delete snap[key];
+          note(remote.updatedBy);
+        }
+        return;
+      }
+      if (idx < 0) {
+        arr.push(remote);
+        snap[key] = this._recStr(remote);
+        note(remote.updatedBy);
+      } else if ((arr[idx].updatedAt || '') < remoteTs) {
+        arr[idx] = remote;
+        snap[key] = this._recStr(remote);
+        note(remote.updatedBy);
+      }
+    };
+
+    let remoteCfg = null, remoteHourly = null;
+    rows.forEach(row => {
+      if (!row || !row.data) return;
+      if (row.client_id === this.clientId) return;   // 自己的回声，跳过
+      const rid = row.id || '';
+      const data = row.data;
+      if (rid.indexOf('user:') === 0) mergeArray(d.users, rid.slice(5), data, rid);
+      else if (rid.indexOf('project:') === 0) mergeArray(d.projects, rid.slice(8), data, rid);
+      else if (rid.indexOf('episode:') === 0) mergeArray(d.episodes, rid.slice(8), data, rid);
+      else if (rid.indexOf('task:') === 0) mergeArray(d.tasks, rid.slice(5), data, rid);
+      else if (rid === 'cfg:main') remoteCfg = data;
+      else if (rid === 'hourly:state') remoteHourly = data;
+    });
+
+    if (remoteCfg) {
+      const localTs = (d.meta && d.meta.updatedAt) || '';
+      const remoteTs = remoteCfg.updatedAt || '';
+      if (remoteTs > localTs) {
+        d.workflowDefaults = remoteCfg.workflowDefaults || {};
+        d.cascadeHistory = remoteCfg.cascadeHistory || [];
+        if (!d.meta) d.meta = {};
+        d.meta.accessCode = remoteCfg.accessCode || '';
+        d.meta.updatedAt = remoteTs; d.meta.updatedBy = remoteCfg.updatedBy;
+        snap['cfg:main'] = this._recStr(remoteCfg);
+        note(remoteCfg.updatedBy);
+      }
+    }
+
+    if (remoteHourly && typeof HourlySchedule !== 'undefined') {
+      if (!HourlySchedule.state) HourlySchedule.load();
+      const localTs = HourlySchedule.state.updatedAt || '';
+      const remoteTs = remoteHourly.updatedAt || '';
+      if (remoteTs > localTs) {
+        HourlySchedule.state.containers = remoteHourly.containers || [];
+        HourlySchedule.state.scheduledTasks = remoteHourly.scheduledTasks || [];
+        HourlySchedule.state.updatedAt = remoteTs; HourlySchedule.state.updatedBy = remoteHourly.updatedBy;
+        snap['hourly:state'] = this._recStr(remoteHourly);
+        note(remoteHourly.updatedBy);
+      }
+    }
+
+    if (changed) {
+      Store.saveLocal();
+      this._persistHourly();
+      this._saveSnapshot();
+      if (showToast) Utils.showToast(`☁️ 已同步 ${firstName} 的改动`, 'info');
+    }
+    return changed;
   },
 
   startPolling() {
@@ -429,28 +631,14 @@ const CloudSync = {
   },
 
   async pollOnce() {
+    if (!this.db) return;
     if (this.status !== 'online') this.setStatus('connecting');
-    const remote = await this.fetchOnce();
-    if (!remote) {
-      // 拉不到可能是网络抖动或表还没建，状态先降级但不刷 UI
-      if (this.status === 'online') this.setStatus('connecting');
-      return;
-    }
+    let rows;
+    try { rows = await this.fetchAll(); }
+    catch (e) { if (this.status === 'online') this.setStatus('connecting'); return; }
     this.setStatus('online');
-    const remoteRev = (remote.meta && remote.meta.rev) || 0;
-    if (remoteRev <= this.lastServerRev) return;       // 没新东西
-    const remoteClientId = remote.meta && remote.meta.clientId;
-    if (remoteClientId === this.clientId) {
-      // 是自己的回声，只更新 rev 标记
-      this.lastServerRev = remoteRev;
-      return;
-    }
-    // 别人改了 → 覆盖本地并刷新
-    Store.data = remote;
-    Store.saveLocal();
-    this.lastServerRev = remoteRev;
-    if (this.onRemoteChange) this.onRemoteChange();
-    Utils.showToast(`☁️ 已同步 ${(remote.meta && remote.meta.updatedBy) || '队友'} 的改动`, 'info');
+    const changed = this._applyRemoteRows(rows, true);
+    if (changed && this.onRemoteChange) this.onRemoteChange();
   },
 
   push() {
@@ -461,23 +649,41 @@ const CloudSync = {
 
   async pushNow() {
     if (!this.enabled || !this.db || !Store.data) return;
-    try {
-      const meta = Store.data.meta || {};
-      meta.rev = (meta.rev || 0) + 1;
-      meta.updatedAt = new Date().toISOString();
-      meta.updatedBy = (Store.getCurrentUser() && Store.getCurrentUser().name) || '未知';
-      meta.clientId = this.clientId;
-      Store.data.meta = meta;
+    const rec = this._buildRecords();
+    const snap = this._snapshot || {};
+    const rows = [];
+    const ts = this.now();
+    const name = this.currentUserName();
 
-      // 把整个状态塞到 JSONB 列 data（列名不能用 PG 保留字 state），id 固定以支持 upsert
-      const row = { id: this.ROW_ID, data: Store.data, team_code: this.teamCode || null, updated_at: meta.updatedAt, updated_by: meta.updatedBy, client_id: this.clientId };
-      const { error } = await this.db.from(this.TABLE)
-        .upsert(row, { onConflict: 'id' });
+    // 逐条对比：新增/变更 → 打 updatedAt 标记并上传（只上传真正变了的实体）
+    Object.keys(rec).forEach(key => {
+      const entity = rec[key];
+      if (snap[key] !== this._recStr(entity)) {
+        entity.updatedAt = ts;
+        entity.updatedBy = name;
+        rows.push({ id: key, data: entity, team_code: this.teamCode || null, updated_at: ts, updated_by: name, client_id: this.clientId });
+        if (key === 'cfg:main') { Store.data.meta = Store.data.meta || {}; Store.data.meta.updatedAt = ts; Store.data.meta.updatedBy = name; }
+        if (key === 'hourly:state' && typeof HourlySchedule !== 'undefined' && HourlySchedule.state) { HourlySchedule.state.updatedAt = ts; HourlySchedule.state.updatedBy = name; }
+      }
+    });
+    // 被删除的实体 → 打墓碑，让队友端也删掉
+    Object.keys(snap).forEach(key => {
+      if (!(key in rec)) {
+        rows.push({ id: key, data: { deleted: true, updatedAt: ts, updatedBy: name }, team_code: this.teamCode || null, updated_at: ts, updated_by: name, client_id: this.clientId });
+      }
+    });
+
+    if (rows.length === 0) return;
+    try {
+      const { error } = await this.db.from(this.TABLE).upsert(rows, { onConflict: 'id' });
       if (error) {
         const dump = JSON.stringify(error, Object.getOwnPropertyNames(error), 2);
         throw new Error('UPSERT 400: ' + dump);
       }
-      this.lastServerRev = meta.rev;
+      this._snapshot = this._buildSnapshot();
+      this._saveSnapshot();
+      Store.saveLocal();
+      this._persistHourly();
       this.setStatus('online');
     } catch (e) {
       console.error('Cloud push error:', e);
@@ -554,7 +760,7 @@ const Store = {
   getProject(id) { return this.data.projects.find(p => p.id === id); },
   getUser(id) { return this.data.users.find(u => u.id === id); },
   getCurrentUser() { return this.getUser(this.data.currentUser); },
-  setCurrentUser(id) { this.data.currentUser = id; this.save(); },
+  setCurrentUser(id) { this.data.currentUser = id; this.saveLocal(); },
   // 改用户信息：name / role / avatar。id 不允许改（currentUser 依此定位）。
   updateUser(id, patch) {
     const u = this.getUser(id);
@@ -3676,6 +3882,8 @@ const AuthGate = {
 const App = {
   init() {
     Store.load();
+    // 提前加载「日程（小时）」数据，使其纳入云端同步（小福馨与 Echo 共享）
+    if (typeof HourlySchedule !== 'undefined') HourlySchedule.load();
 
     // 侧边栏导航
     document.querySelectorAll('.nav-item').forEach(item => {
@@ -3811,6 +4019,7 @@ const HourlySchedule = {
   save() {
     try { localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.state)); }
     catch (e) { console.error('HourlySchedule save error:', e); }
+    if (typeof CloudSync !== 'undefined') CloudSync.push();
   },
   defaultState() {
     return {
