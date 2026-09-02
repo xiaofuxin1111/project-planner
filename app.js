@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.5.0';
+window.__APP_VERSION__ = 'v3.6.0';
 window.__APP_BUILD_DATE__ = '2026-09-01';
 
 /* ===== 配置常量 ===== */
@@ -542,6 +542,8 @@ const CloudSync = {
         HourlySchedule.state.updatedBy = data.updatedBy || '';
       }
     });
+    // 云端重建后按 id 排序，避免 select('*') 返回顺序导致成员/项目串位
+    Store.sortUsersAndProjects();
     Store.saveLocal();
     this._persistHourly();
   },
@@ -620,6 +622,7 @@ const CloudSync = {
     }
 
     if (changed) {
+      Store.sortUsersAndProjects();
       Store.saveLocal();
       this._persistHourly();
       this._saveSnapshot();
@@ -725,6 +728,7 @@ const Store = {
       const raw = localStorage.getItem(this.STORAGE_KEY);
       if (raw) {
         this.data = JSON.parse(raw);
+        this.sortUsersAndProjects();
         if (this.applyProjectRenames()) this.saveLocal();
         return;
       }
@@ -773,6 +777,36 @@ const Store = {
     if (patch.role !== undefined) u.role = String(patch.role).slice(0, 20) || u.role;
     if (patch.avatar !== undefined) u.avatar = String(patch.avatar).slice(0, 4) || u.avatar;
     this.save();
+  },
+  // 按 id 数字排序成员与项目（保证「个人日程」取前两位时稳定，不因云端返回顺序错乱而串位）
+  sortUsersAndProjects() {
+    const byIdNum = (a, b) => {
+      const na = parseInt(String(a.id || '').replace(/\D/g, ''), 10) || 0;
+      const nb = parseInt(String(b.id || '').replace(/\D/g, ''), 10) || 0;
+      return na - nb;
+    };
+    if (Array.isArray(this.data.users)) this.data.users.sort(byIdNum);
+    if (Array.isArray(this.data.projects)) this.data.projects.sort(byIdNum);
+  },
+  // 新增成员：自动分配下一个可用 id（uN）
+  addUser() {
+    const maxNum = this.data.users.reduce((m, u) => Math.max(m, parseInt(String(u.id || '').replace(/\D/g, ''), 10) || 0), 0);
+    const u = { id: 'u' + (maxNum + 1), name: '新成员', role: '成员', avatar: '👤' };
+    this.data.users.push(u);
+    this.save();
+    return u;
+  },
+  // 删除成员：清掉本人 + 任务分配里的引用；至少保留一位。返回是否成功
+  removeUser(id) {
+    if (this.data.users.length <= 1) return false;
+    this.data.users = this.data.users.filter(u => u.id !== id);
+    this.data.tasks.forEach(t => {
+      if (Array.isArray(t.assigneeIds)) t.assigneeIds = t.assigneeIds.filter(a => a !== id);
+      if (t.assigneeId === id) t.assigneeId = null;
+    });
+    if (this.data.currentUser === id) this.data.currentUser = this.data.users[0].id;
+    this.save();
+    return true;
   },
   // 改项目信息：name / description / color。id 不允许改（工作流模板依此定位）。
   updateProject(id, patch) {
@@ -3907,11 +3941,36 @@ const AuthGate = {
         role.oninput = () => Store.updateUser(u.id, { role: role.value.trim() || u.role });
         row.appendChild(role);
 
+        const del = Utils.el('button', {
+          className: 'btn btn-danger btn-sm member-edit-del',
+          textContent: '删除',
+          title: '删除该成员（会清空其任务分配）',
+        });
+        del.onclick = () => {
+          if (!window.confirm(`确定删除成员「${u.name}」吗？\n删除后，该成员的任务分配会被清空，且无法撤销。`)) return;
+          if (!Store.removeUser(u.id)) { Utils.showToast('至少保留一位成员', 'warning'); return; }
+          Utils.showToast(`已删除「${u.name}」`, 'success');
+          refresh();
+        };
+        row.appendChild(del);
+
         listEl.appendChild(row);
       });
     };
     refresh();
     body.appendChild(listEl);
+
+    // 新增成员按钮
+    const addBtn = Utils.el('button', {
+      className: 'btn btn-ghost member-edit-add',
+      textContent: '＋ 新增成员',
+      onclick: () => {
+        const u = Store.addUser();
+        Utils.showToast(`已新增「${u.name}」，可修改姓名`, 'success');
+        refresh();
+      },
+    });
+    body.appendChild(addBtn);
 
     // 快捷预设：批量把 8 个成员全部填上真名（覆盖式）
     const presetBar = Utils.el('div', { className: 'member-edit-presets' });

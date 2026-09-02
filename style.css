@@ -7,6 +7,7 @@
 :root {
   /* 项目标识色 */
   --color-project-a: #E8929F;      /* 玫瑰粉 */
+  --color-project-a-deep: #D97B8B;     /* 玫瑰粉加深（hover / toast） */
   --color-incubate: #7EC4A8;           /* 薄荷绿 */
   --color-book: #E5C088;               /* 琥珀金 */
   --color-schedule-accent: #88B4D4;       /* 天空蓝 */
@@ -303,7 +304,7 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 }
 
 .tab:hover { background: var(--bg-hover); }
-.tab.active { background: var(--text-primary); color: var(--text-inverse); }
+.tab.active { background: var(--color-project-a); color: var(--text-inverse); }
 
 .tab-dot {
   width: 8px;
@@ -358,8 +359,8 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
   white-space: nowrap;
 }
 
-.btn-primary { background: var(--text-primary); color: var(--text-inverse); }
-.btn-primary:hover { opacity: 0.85; }
+.btn-primary { background: var(--color-project-a); color: var(--text-inverse); }
+.btn-primary:hover { background: var(--color-project-a-deep); }
 
 .btn-ghost { background: transparent; color: var(--text-secondary); border: 1px solid var(--border-color); }
 .btn-ghost:hover { background: var(--bg-hover); color: var(--text-primary); }
@@ -877,7 +878,7 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 }
 
 .filter-chip:hover { border-color: var(--text-tertiary); }
-.filter-chip.active { background: var(--text-primary); color: var(--text-inverse); border-color: var(--text-primary); }
+.filter-chip.active { background: var(--color-project-a); color: var(--text-inverse); border-color: var(--color-project-a); }
 
 /* ============================================
    日历视图 - 周视图
@@ -1513,7 +1514,7 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 }
 
 .toast {
-  background: var(--text-primary);
+  background: var(--color-project-a-deep);
   color: var(--text-inverse);
   padding: 12px 18px;
   border-radius: var(--radius-md);
@@ -2083,8 +2084,8 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
   color: inherit;
   font-family: inherit;
 }
-.xfx-hy-btn.xfx-hy-btn-primary { background: var(--xfx-text-1); color: var(--xfx-inverse); }
-.xfx-hy-btn.xfx-hy-btn-primary:hover { background: #000; }
+.xfx-hy-btn.xfx-hy-btn-primary { background: var(--color-project-a); color: var(--xfx-inverse); }
+.xfx-hy-btn.xfx-hy-btn-primary:hover { background: var(--color-project-a-deep); }
 .xfx-hy-btn.xfx-hy-btn-ghost { background: var(--xfx-bg-card); color: var(--xfx-text-1); border-color: var(--xfx-border); }
 .xfx-hy-btn.xfx-hy-btn-ghost:hover { background: var(--xfx-bg-soft); }
 .xfx-hy-btn.xfx-hy-btn-danger { background: var(--xfx-conflict); color: var(--xfx-inverse); }
@@ -2274,7 +2275,7 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 /* 时间块 */
 .xfx-hy-tb {
   position: absolute;
-  left: calc(var(--xfx-hour-label-w) + 8px);
+  left: calc(var(--xfx-hour-label-w) + 24px);
   right: 24px;
   background: var(--xfx-bg-card);
   border: 1px solid var(--xfx-accent-deep);
@@ -2650,9 +2651,9 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 }
 .xfx-hy-imp-tab:hover { border-color: var(--xfx-accent-deep); }
 .xfx-hy-imp-tab.xfx-hy-imp-tab-on {
-  background: var(--xfx-text-1);
+  background: var(--color-project-a);
   color: var(--xfx-inverse);
-  border-color: var(--xfx-text-1);
+  border-color: var(--color-project-a);
 }
 .xfx-hy-imp-dot {
   width: 8px; height: 8px;
@@ -2788,8 +2789,8 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 .member-edit-list { margin-bottom: 14px; }
 .member-edit-row {
   display: grid;
-  grid-template-columns: 56px 60px 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: 50px 60px 1fr 1fr 46px;
+  gap: 8px;
   align-items: center;
   padding: 8px 0;
   border-bottom: 1px solid var(--border-light);
@@ -2827,6 +2828,17 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
   outline: none;
   border-color: var(--color-schedule-accent, #88B4D4);
   box-shadow: 0 0 0 3px rgba(136,180,212,0.18);
+}
+.member-edit-del {
+  padding: 4px 8px;
+  font-size: 11px;
+  align-self: center;
+  white-space: nowrap;
+  text-align: center;
+}
+.member-edit-add {
+  margin-bottom: 12px;
+  align-self: flex-start;
 }
 .member-edit-presets {
   display: flex;
