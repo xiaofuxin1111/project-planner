@@ -124,10 +124,6 @@ ul, ol { list-style: none; }
 .nav-item.active { background: var(--color-project-a); color: var(--text-inverse); }
 .nav-item.active .nav-badge { background: rgba(255,255,255,0.3); color: var(--text-inverse); }
 
-/* 非 schedule 视图时，隐藏侧边栏的业务项目+个人日程分组，避免干扰 */
-body.view-mode-extra .sidebar-section.project-list-section,
-body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
-
 .nav-icon { font-size: 16px; width: 20px; text-align: center; flex-shrink: 0; }
 .nav-label { flex: 1; }
 
@@ -206,6 +202,22 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 
 .project-filter-item:hover { background: var(--bg-hover); }
 .project-filter-item.active { background: var(--bg-hover); color: var(--text-primary); font-weight: 600; }
+
+/* 侧边栏日程窗口目录（v3.7.0 新增）：name/count 布局 + 选中玫瑰粉 */
+.project-filter-item .sf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-filter-item .sf-count { margin-left: auto; }
+
+/* 「新建日程窗口」弹窗里的窗口列表 */
+.win-list { display: flex; flex-direction: column; gap: 6px; }
+.win-list-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border-radius: var(--radius-sm);
+  background: var(--bg-secondary, #f7f7f7); font-size: 13px;
+}
+.win-list-row .win-color { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.win-list-row .win-name { font-weight: 500; }
+.win-list-row .win-user { font-size: 11px; color: var(--text-tertiary); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.win-list-row .btn-sm { padding: 3px 8px; font-size: 11px; }
 
 .project-color-dot {
   width: 10px;
@@ -312,6 +324,46 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
   border-radius: 50%;
   flex-shrink: 0;
 }
+
+/* 顶部菜单 tab 内的删除按钮（v3.7.0:日程窗口可删除） */
+.tab { position: relative; padding-right: 26px; }
+.tab .tab-remove {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(0,0,0,0.06);
+  color: rgba(0,0,0,0.55);
+  font-size: 14px;
+  line-height: 1;
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+.tab:hover .tab-remove { display: flex; }
+.tab .tab-remove:hover { background: rgba(0,0,0,0.18); color: #fff; }
+/* 在 active 状态下用反色更明显 */
+.tab.active .tab-remove { background: rgba(255,255,255,0.25); color: #fff; }
+.tab.active .tab-remove:hover { background: rgba(255,255,255,0.42); color: #fff; }
+
+/* 顶部菜单右侧：「+ 新建日程窗口」按钮 */
+.tab-add-window {
+  padding: 7px 14px;
+  margin-left: 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  background: #FFF1F3;
+  color: var(--color-project-a);
+  border: 1px dashed var(--color-project-a);
+  white-space: nowrap;
+  flex-shrink: 0;
+  align-self: center;
+}
+.tab-add-window:hover { background: #FFE4E9; border-style: solid; }
 
 .topbar-actions { display: flex; gap: 8px; flex-shrink: 0; align-items: center; }
 
@@ -1744,6 +1796,61 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 .review-section { margin-bottom: 14px; }
 .review-section-title { font-size: 12px; font-weight: 600; color: var(--text-tertiary); margin-bottom: 6px; }
 .review-section-content { font-size: 13px; color: var(--text-secondary); line-height: 1.7; }
+
+/* ---- 工作日报 ---- */
+.daily-report-member {
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  background: var(--bg-card);
+}
+.daily-report-member:last-child { margin-bottom: 0; }
+.daily-report-member-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-light);
+}
+.daily-report-avatar { font-size: 16px; }
+.daily-report-name { font-weight: 600; font-size: 14px; color: var(--text-primary); }
+.daily-report-role { font-size: 12px; color: var(--text-tertiary); }
+.daily-report-count {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-project-a);
+  background: var(--bg-tag);
+  padding: 2px 10px;
+  border-radius: var(--radius-full);
+}
+.daily-report-day {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 5px 0;
+}
+.daily-report-date {
+  flex-shrink: 0;
+  width: 64px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding-top: 2px;
+}
+.daily-report-items { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.daily-report-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.daily-report-check { flex-shrink: 0; font-size: 12px; }
+.daily-report-task { color: var(--text-primary); }
+.daily-report-ep { color: var(--text-tertiary); font-size: 12px; }
 
 /* ============================================
    空状态

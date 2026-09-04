@@ -3,8 +3,8 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.6.0';
-window.__APP_BUILD_DATE__ = '2026-09-01';
+window.__APP_VERSION__ = 'v3.7.0';
+window.__APP_BUILD_DATE__ = '2026-09-04';
 
 /* ===== 配置常量 ===== */
 
@@ -457,6 +457,7 @@ const CloudSync = {
       workflowDefaults: old.workflowDefaults || {},
       cascadeHistory: old.cascadeHistory || [],
       accessCode: (old.meta && old.meta.accessCode) || '',
+      scheduleWindows: (old.meta && Array.isArray(old.meta.scheduleWindows)) ? old.meta.scheduleWindows : [],
       updatedAt: ts, updatedBy: name,
     });
     if (rows.length) {
@@ -478,6 +479,7 @@ const CloudSync = {
       workflowDefaults: d.workflowDefaults || {},
       cascadeHistory: d.cascadeHistory || [],
       accessCode: (d.meta && d.meta.accessCode) || '',
+      scheduleWindows: (d.meta && Array.isArray(d.meta.scheduleWindows)) ? d.meta.scheduleWindows : [],
     };
     const h = (typeof HourlySchedule !== 'undefined' && HourlySchedule.state) || null;
     if (h) rec['hourly:state'] = { containers: h.containers || [], scheduledTasks: h.scheduledTasks || [] };
@@ -531,7 +533,9 @@ const CloudSync = {
       else if (rid === 'cfg:main') {
         d.workflowDefaults = data.workflowDefaults || {};
         d.cascadeHistory = data.cascadeHistory || [];
+        if (!d.meta) d.meta = {};
         d.meta.accessCode = data.accessCode || '';
+        if (Array.isArray(data.scheduleWindows)) d.meta.scheduleWindows = data.scheduleWindows;
         d.meta.updatedAt = data.updatedAt || '';
         d.meta.updatedBy = data.updatedBy || '';
       } else if (rid === 'hourly:state' && typeof HourlySchedule !== 'undefined') {
@@ -602,6 +606,7 @@ const CloudSync = {
         d.cascadeHistory = remoteCfg.cascadeHistory || [];
         if (!d.meta) d.meta = {};
         d.meta.accessCode = remoteCfg.accessCode || '';
+        if (Array.isArray(remoteCfg.scheduleWindows)) d.meta.scheduleWindows = remoteCfg.scheduleWindows;
         d.meta.updatedAt = remoteTs; d.meta.updatedBy = remoteCfg.updatedBy;
         snap['cfg:main'] = this._recStr(remoteCfg);
         note(remoteCfg.updatedBy);
@@ -729,11 +734,76 @@ const Store = {
       if (raw) {
         this.data = JSON.parse(raw);
         this.sortUsersAndProjects();
+        this.ensureScheduleWindows();
         if (this.applyProjectRenames()) this.saveLocal();
         return;
       }
     } catch (e) { console.error('Load error:', e); }
     this.initSeedData();
+  },
+
+  // 兜底：老数据没有 scheduleWindows 时自动按 users 前两位补一个
+  ensureScheduleWindows() {
+    if (!this.data.meta) this.data.meta = {};
+    if (!Array.isArray(this.data.meta.scheduleWindows) || this.data.meta.scheduleWindows.length === 0) {
+      const top2 = this.getUsers().slice(0, 2);
+      const colors = ['#88B4D4', '#A998C9'];
+      const icons = ['🌸', '🦋'];
+      this.data.meta.scheduleWindows = top2.map((u, idx) => ({
+        id: 'win_' + u.id,
+        name: (u.name || '成员') + '日程',
+        assignedUserId: u.id,
+        color: colors[idx] || '#88B4D4',
+        icon: icons[idx] || '👤',
+        createdAt: new Date().toISOString(),
+      }));
+    }
+  },
+  getScheduleWindows() {
+    this.ensureScheduleWindows();
+    return this.data.meta.scheduleWindows;
+  },
+  getScheduleWindow(id) {
+    this.ensureScheduleWindows();
+    return this.data.meta.scheduleWindows.find(w => w.id === id);
+  },
+  getDefaultScheduleWindowId() {
+    const list = this.getScheduleWindows();
+    if (list.length === 0) return null;
+    // 若当前 currentUser 有匹配窗口，优先用它
+    const match = list.find(w => w.assignedUserId === this.data.currentUser);
+    return (match || list[0]).id;
+  },
+  addScheduleWindow(name, assignedUserId) {
+    this.ensureScheduleWindows();
+    const maxNum = this.data.meta.scheduleWindows.reduce(
+      (m, w) => Math.max(m, parseInt(String(w.id || '').replace(/\D/g, ''), 10) || 0), 0);
+    const user = assignedUserId ? this.getUser(assignedUserId) : null;
+    const win = {
+      id: 'win_' + (maxNum + 1),
+      name: (name || (user ? user.name + '日程' : '新日程')),
+      assignedUserId: assignedUserId || '',
+      color: '#7BB3E0',
+      icon: '📅',
+      createdAt: new Date().toISOString(),
+    };
+    this.data.meta.scheduleWindows.push(win);
+    this.sortUsersAndProjects();
+    this.save();
+    return win;
+  },
+  removeScheduleWindow(id) {
+    if (!this.data.meta || !Array.isArray(this.data.meta.scheduleWindows)) return false;
+    if (this.data.meta.scheduleWindows.length <= 1) return false;  // 至少保留一个
+    this.data.meta.scheduleWindows = this.data.meta.scheduleWindows.filter(w => w.id !== id);
+    this.save();
+    return true;
+  },
+  renameScheduleWindow(id, name) {
+    const w = this.getScheduleWindow(id);
+    if (!w) return;
+    w.name = String(name || '').slice(0, 20) || w.name;
+    this.save();
   },
 
   // 只写本地（云端同步、离线缓存共用）
@@ -1158,6 +1228,12 @@ const Store = {
       tasks: [],
       currentUser: 'u1',
       cascadeHistory: [],
+      meta: {
+        scheduleWindows: [
+          { id: 'win_u1', name: '小福馨日程', assignedUserId: 'u1', color: '#88B4D4', icon: '🌸', createdAt: new Date().toISOString() },
+          { id: 'win_u2', name: 'Echo日程',   assignedUserId: 'u2', color: '#A998C9', icon: '🦋', createdAt: new Date().toISOString() },
+        ],
+      },
     };
 
     // 生成种子数据
@@ -1499,19 +1575,17 @@ const Views = {
     document.querySelectorAll('.nav-item').forEach(n => {
       n.classList.toggle('active', n.dataset.view === this.currentView);
     });
-    document.body.classList.toggle('view-mode-extra', this.currentView !== 'schedule');
   },
 
-  // 同步「日程（小时）」导航项的可见性（仅 u1 可见）
-  // 不可见时如果当前正在 hourly 视图，自动回退到 schedule
+  // 同步「日程（小时）」导航项可见性（v3.7.0 起改为按 scheduleWindows 任意成员都可访问）
   syncHourlyNavVisibility() {
     const item = document.getElementById('hourlyNavItem');
-    if (!item || !Store || !Store.data) return;
-    const allowed = ['u1', 'u2'].includes(Store.data.currentUser);
-    item.style.display = allowed ? '' : 'none';
-    if (!allowed && this.currentView === 'hourly') {
+    if (!item) return;
+    const hasWindows = Store.getScheduleWindows().length > 0;
+    item.style.display = hasWindows ? '' : 'none';
+    if (!hasWindows && this.currentView === 'hourly') {
       this.currentView = 'schedule';
-      this.currentTab = 'p1';
+      this.currentTab = Store.getProjects()[0] ? Store.getProjects()[0].id : 'p1';
       this.syncNavActive();
     }
   },
@@ -1541,27 +1615,60 @@ const Views = {
       filters.appendChild(item);
     });
 
-    // 个人日程（按成员动态生成；改名字后自动同步显示）
+    // 日程窗口目录（v3.7.0 起读 cfg.scheduleWindows，列出所有「日程（小时）」窗口）
     const calendars = document.getElementById('calendarFilters');
     calendars.innerHTML = '';
-    const calendarColors = ['#88B4D4', '#A998C9'];
-    const calendarIcons = ['🌸', '🦋'];
-    const calendarEntries = Store.getUsers().slice(0, 2).map((u, idx) => ({
-      id: 'schedule_' + u.id,
-      name: (u.name || '成员') + '日程',
-      color: calendarColors[idx] || '#88B4D4',
-      icon: calendarIcons[idx] || '👤',
-    }));
-    calendarEntries.forEach(c => {
+    const todayStr = Utils.formatDate(new Date());
+    Store.getScheduleWindows().forEach((w) => {
+      // 今天还有多少未完成任务（按窗口绑定的用户筛选）
+      const userId = w.assignedUserId;
+      const assignedIds = new Set(userId ? [userId] : []);
+      // 已排任务（HourlySchedule.scheduledTasks，按 ownerUserId 过滤）
+      const hourlyState = (typeof HourlySchedule !== 'undefined' && HourlySchedule.state) || null;
+      let todayRemain = 0;
+      if (hourlyState) {
+        todayRemain += (hourlyState.scheduledTasks || []).filter(t =>
+          t.date === todayStr && t.status !== 'done' && (t.ownerUserId === userId || (!t.ownerUserId && userId))).length;
+      }
+      // 容器列表里今天还有未拆完的也计入
+      const windowsByUser = (hourlyState ? (hourlyState.containers || []) : []).filter(() => true);
+      // 容器过滤按其 ownerUserId 或 关联的任务 assignee 筛
+      const containerTodayRemain = windowsByUser.filter(c => {
+        if (!hourlyState) return false;
+        const taskIds = (c.splitHours || []).filter(sh => sh.date === todayStr);
+        return taskIds.length > 0 && c.status !== 'split';
+      }).length;
+      todayRemain += containerTodayRemain;
+
       const item = Utils.el('div', {
-        className: 'project-filter-item' + (this.currentTab === c.id ? ' active' : ''),
-        onclick: () => { this.currentView = 'schedule'; this.currentTab = c.id; this.render(); },
+        className: 'project-filter-item' + (this.currentTab === 'window:' + w.id ? ' active' : ''),
+        title: `点击进入「${w.name}」日程窗口`,
+        onclick: () => {
+          this.currentView = 'hourly';
+          this.currentTab = 'window:' + w.id;
+          this.render();
+        },
       }, [
-        Utils.el('span', { className: 'project-color-dot', style: { background: c.color } }),
-        Utils.el('span', { textContent: `${c.icon} ${c.name}` }),
+        Utils.el('span', { className: 'project-color-dot', style: { background: w.color || '#88B4D4' } }),
+        Utils.el('span', { className: 'sf-name', textContent: `${w.icon || '📅'} ${w.name}` }),
+        Utils.el('span', {
+          className: 'sf-count',
+          textContent: todayRemain > 0 ? `${todayRemain}` : '·',
+          style: { marginLeft: 'auto', fontSize: '11px', color: todayRemain > 0 ? 'var(--color-project-a)' : 'var(--text-tertiary)' },
+        }),
       ]);
       calendars.appendChild(item);
     });
+    // 目录下方加一行小提示 + 新建按钮
+    const hint = Utils.el('div', {
+      className: 'sidebar-section-hint',
+      style: { fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '6px', paddingLeft: '4px' },
+    }, [
+      Utils.el('span', { textContent: '点击顶部菜单 ' }),
+      Utils.el('strong', { textContent: '+ 新建日程窗口', style: { color: 'var(--color-project-a)' } }),
+      Utils.el('span', { textContent: ' 绑定新成员' }),
+    ]);
+    calendars.appendChild(hint);
   },
 
   // 渲染标签栏
@@ -1569,18 +1676,22 @@ const Views = {
     const tabBar = document.getElementById('tabBar');
     tabBar.innerHTML = '';
 
+    // v3.7.0 起：窗口 tab 改为读 cfg.scheduleWindows（多窗口化），不再硬编码前两位成员
+    const windows = Store.getScheduleWindows();
+    const windowColors = ['#88B4D4', '#A998C9', '#7BB3E0', '#F0B7B3', '#9DCFA8'];
     const tabs = [
       ...Store.getProjects().map(p => ({ id: p.id, name: p.name, color: p.color, type: 'project' })),
-      ...Store.getUsers().slice(0, 2).map((u, idx) => ({
-        id: 'schedule_' + u.id,
-        name: (u.name || '成员') + '日程',
-        color: idx === 0 ? '#88B4D4' : '#A998C9',
-        type: 'calendar',
+      ...windows.map((w, idx) => ({
+        id: 'window:' + w.id,
+        name: w.name,
+        color: w.color || windowColors[idx % windowColors.length],
+        type: 'window',
+        windowId: w.id,
       })),
     ];
 
     // 流水线总览/数据分析/每周复盘 不显示标签栏
-    const showTabs = ['schedule'].includes(this.currentView);
+    const showTabs = ['schedule', 'hourly'].includes(this.currentView);
 
     if (!showTabs) {
       tabBar.style.display = 'none';
@@ -1598,9 +1709,35 @@ const Views = {
       }, [
         Utils.el('span', { className: 'tab-dot', style: { background: tab.color } }),
         Utils.el('span', { textContent: tab.name }),
+        // 窗口 tab 增加删除按钮
+        tab.type === 'window' ? Utils.el('button', {
+          className: 'tab-remove',
+          title: '删除该日程窗口（至少保留 1 个）',
+          onclick: (e) => {
+            e.stopPropagation();
+            if (windows.length <= 1) {
+              Utils.showToast('至少保留 1 个日程窗口', 'warning');
+              return;
+            }
+            if (!confirm(`确认删除窗口「${tab.name}」？窗口里的日程数据不会删除，但窗口本身会消失。`)) return;
+            Store.removeScheduleWindow(tab.windowId);
+            if (this.currentTab === tab.id) {
+              this.currentTab = 'window:' + Store.getScheduleWindows()[0].id;
+            }
+            this.render();
+          },
+        }, '×') : null,
       ]);
       tabBar.appendChild(el);
     });
+
+    // 右侧：「+ 新建日程窗口」按钮
+    const addBtn = Utils.el('button', {
+      className: 'tab-add-window',
+      title: '新建日程窗口（绑定一个团队成员）',
+      onclick: () => Modals.showAddScheduleWindow(),
+    }, '+ 新建日程窗口');
+    tabBar.appendChild(addBtn);
   },
 
   // 渲染主内容
@@ -1609,7 +1746,13 @@ const Views = {
     container.innerHTML = '';
 
     if (this.currentView === 'schedule') {
-      if (this.currentTab.startsWith('schedule_')) {
+      if (this.currentTab.startsWith('window:')) {
+        // v3.7.0 起：日历 tab 是「日程窗口」，进入小时视图
+        const windowId = this.currentTab.slice('window:'.length);
+        this.currentView = 'hourly';
+        this.renderContent();
+        return;
+      } else if (this.currentTab.startsWith('schedule_')) {
         const userId = this.currentTab.split('_')[1];
         container.appendChild(this.renderCalendarView(userId));
       } else {
@@ -1620,13 +1763,38 @@ const Views = {
     } else if (this.currentView === 'analysis') {
       container.appendChild(this.renderAnalysisView());
     } else if (this.currentView === 'hourly') {
-      // 小福馨日程模块（仅 u1 可用）
-      if (!HourlySchedule.isAllowed()) {
-        container.appendChild(this._hourlyForbiddenEl());
-        return;
+      // 小福馨 / Echo 等日程窗口：每个窗口可给任意成员用，不限定 u1/u2
+      if (this.currentTab && this.currentTab.startsWith('window:')) {
+        const windowId = this.currentTab.slice('window:'.length);
+        const win = Store.getScheduleWindow(windowId);
+        if (!win) {
+          container.appendChild(this._hourlyWindowMissingEl());
+          return;
+        }
+        container.appendChild(HourlySchedule.mount(win));
+      } else {
+        // 未指定窗口：取默认（currentUser 优先），给一个进入入口
+        const win = Store.getScheduleWindow(Store.getDefaultScheduleWindowId());
+        if (!win) {
+          container.appendChild(this._hourlyWindowMissingEl());
+          return;
+        }
+        this.currentTab = 'window:' + win.id;
+        container.appendChild(HourlySchedule.mount(win));
       }
-      container.appendChild(HourlySchedule.mount());
     }
+  },
+
+  // 「日程（小时）」找不到对应窗口时的占位
+  _hourlyWindowMissingEl() {
+    return Utils.el('div', { className: 'empty-state' }, [
+      Utils.el('div', { className: 'empty-state-icon', textContent: '📅' }),
+      Utils.el('div', { className: 'empty-state-text', textContent: '尚未创建任何日程窗口' }),
+      Utils.el('div', {
+        className: 'empty-state-hint',
+        style: { marginTop: '12px', fontSize: '12px', color: 'var(--text-secondary)' },
+      }, '点击顶部菜单 「+ 新建日程窗口」 即可创建' ),
+    ]);
   },
 
   // 「日程（小时）」对当前用户不可用时的占位
@@ -1639,40 +1807,25 @@ const Views = {
     ]);
   },
 
-  // 渲染冲突徽章
+  // 渲染冲突徽章（v3.7.0 起不再提示冲突，始终隐藏）
   renderConflictBadge() {
     const badge = document.getElementById('conflictBadge');
-    const conflicts = Conflict.detectAll();
-    if (conflicts.length > 0) {
-      badge.textContent = conflicts.length;
-      badge.style.display = '';
-    } else {
-      badge.style.display = 'none';
-    }
+    if (badge) badge.style.display = 'none';
   },
 
   /* ---- 项目视图 ---- */
   renderProjectView(projectId) {
     const project = Store.getProject(projectId);
     const episodes = Store.getEpisodes(projectId);
-    const conflictIds = Conflict.getConflictTaskIds();
     const wrapper = Utils.el('div', { className: 'project-view' });
-
-    // 冲突面板
-    const conflicts = Conflict.detectAll().filter(c =>
-      c.task1.projectId === projectId || c.task2.projectId === projectId
-    );
-    if (conflicts.length > 0) {
-      wrapper.appendChild(this.renderConflictPanel(conflicts));
-    }
 
     // 工作项默认负责人（按工作流聚合，先于 filter-bar 出现）
     wrapper.appendChild(this.renderDefaultAssigneePanel(project));
 
-    // 筛选栏
+    // 筛选栏（按剧集完结状态筛选，而非任务状态）
     const filterBar = Utils.el('div', { className: 'filter-bar' });
     ['all', 'todo', 'done'].forEach(status => {
-      const labels = { all: '📋 全部', todo: '⏳ 待办', done: '✅ 已完成' };
+      const labels = { all: '📋 全部', todo: '🚀 进行中', done: '✅ 已完成' };
       const chip = Utils.el('div', {
         className: 'filter-chip' + (this.statusFilter === status ? ' active' : ''),
         textContent: labels[status],
@@ -1682,16 +1835,21 @@ const Views = {
     });
     wrapper.appendChild(filterBar);
 
-    // 剧集列表（区分激活 / 已完成两组）
-    // 「待办」「进行中」筛选时，隐藏整个已完成的剧集；
-    // 「全部」「已完成」筛选时，可看到已完成的剧集。
-    const showCompletedInList = ['all', 'done'].includes(this.statusFilter);
-    const baseEpisodes = showCompletedInList
-      ? episodes
-      : episodes.filter(ep => ep.status !== 'done');
-
-    const activeEpisodes = baseEpisodes.filter(ep => ep.status !== 'done');
-    const completedEpisodes = baseEpisodes.filter(ep => ep.status === 'done');
+    // 剧集筛选（纯剧集粒度，按整个剧集是否完结，不再按任务状态）：
+    // 「全部」→ 进行中 + 已完成都显示
+    // 「进行中」→ 只显示未完结剧集
+    // 「已完成」→ 只显示已完结剧集
+    let activeEpisodes, completedEpisodes;
+    if (this.statusFilter === 'done') {
+      activeEpisodes = [];
+      completedEpisodes = episodes.filter(ep => ep.status === 'done');
+    } else if (this.statusFilter === 'todo') {
+      activeEpisodes = episodes.filter(ep => ep.status !== 'done');
+      completedEpisodes = [];
+    } else {
+      activeEpisodes = episodes.filter(ep => ep.status !== 'done');
+      completedEpisodes = episodes.filter(ep => ep.status === 'done');
+    }
 
     if (episodes.length === 0) {
       wrapper.appendChild(Utils.el('div', { className: 'empty-state' }, [
@@ -1720,7 +1878,7 @@ const Views = {
       ]);
       const activeList = Utils.el('div', { className: 'episode-list' });
       activeEpisodes.forEach(ep => {
-        activeList.appendChild(this.renderEpisodeCard(ep, project, conflictIds));
+        activeList.appendChild(this.renderEpisodeCard(ep, project));
       });
       activeSection.appendChild(activeList);
       wrapper.appendChild(activeSection);
@@ -1741,7 +1899,7 @@ const Views = {
       completedSection.appendChild(completedHeader);
       const completedList = Utils.el('div', { className: 'episode-list' });
       completedEpisodes.forEach(ep => {
-        completedList.appendChild(this.renderEpisodeCard(ep, project, conflictIds));
+        completedList.appendChild(this.renderEpisodeCard(ep, project));
       });
       completedSection.appendChild(completedList);
       wrapper.appendChild(completedSection);
@@ -1750,11 +1908,8 @@ const Views = {
     return wrapper;
   },
 
-  renderEpisodeCard(episode, project, conflictIds) {
-    let tasks = Store.getTasks(episode.id);
-    if (this.statusFilter !== 'all') {
-      tasks = tasks.filter(t => t.status === this.statusFilter);
-    }
+  renderEpisodeCard(episode, project) {
+    const tasks = Store.getTasks(episode.id);
     // 工作项顺序固定：按步骤号排序（不按时间），剧集的工作项顺序不可变
     tasks.sort((a, b) => (a.step || 0) - (b.step || 0));
 
@@ -1903,7 +2058,6 @@ const Views = {
           Utils.el('th', { textContent: '工作项' }),
           Utils.el('th', { textContent: '负责人' }),
           Utils.el('th', { textContent: '时间 ↑', title: '列表已按时间升序排序' }),
-          Utils.el('th', { textContent: '工期' }),
           Utils.el('th', { textContent: '状态', style: { textAlign: 'center' } }),
           Utils.el('th', { textContent: '操作' }),
         ]),
@@ -1913,8 +2067,7 @@ const Views = {
       // 表体
       const tbody = Utils.el('tbody', {});
       tasks.forEach(task => {
-        const hasConflict = conflictIds.has(task.id);
-        const row = Utils.el('tr', { className: hasConflict ? 'task-row-conflict' : '' });
+        const row = Utils.el('tr', {});
 
         // 步骤
         const stepClass = task.status === 'done' ? 'done' : task.status === 'progress' ? 'progress' : '';
@@ -1925,9 +2078,6 @@ const Views = {
         // 工作项名称
         const nameCell = Utils.el('td', { className: 'task-name-cell' });
         nameCell.appendChild(Utils.el('span', { textContent: task.name }));
-        if (hasConflict) {
-          nameCell.appendChild(Utils.el('span', { className: 'conflict-indicator', textContent: ' ⚠冲突' }));
-        }
         row.appendChild(nameCell);
 
         // 负责人（点击多选/取消）
@@ -1984,7 +2134,7 @@ const Views = {
           ? Utils.formatDateCN(task.startDate)
           : `${Utils.formatDateCN(task.startDate)} ~ ${Utils.formatDateCN(task.endDate)}`;
         const dateSpan = Utils.el('span', {
-          className: 'task-date editable' + (hasConflict ? ' has-conflict' : ''),
+          className: 'task-date editable',
           textContent: dateText,
           title: '点击修改日期',
         });
@@ -2152,25 +2302,6 @@ const Views = {
         });
         dateCell.appendChild(dateSpan);
         row.appendChild(dateCell);
-
-        // 时段（点击循环切换：上午→下午→晚上→全天→上午）
-        const todMeta = getTimeOfDayMeta(task.timeOfDay || task.duration || 'morning');
-        const durSpan = Utils.el('span', {
-          className: `task-duration-tag ${todMeta.value} editable`,
-          textContent: `${todMeta.icon} ${todMeta.label}`,
-          title: '点击切换时段',
-        });
-        durSpan.addEventListener('click', (e) => {
-          e.stopPropagation();
-          const curVal = task.timeOfDay || task.duration || 'morning';
-          const curIdx = TIME_OF_DAY_OPTIONS.findIndex(o => o.value === curVal);
-          const next = TIME_OF_DAY_OPTIONS[(curIdx + 1) % TIME_OF_DAY_OPTIONS.length];
-          Store.updateTask(task.id, { timeOfDay: next.value, duration: next.value });
-          CloudSync.pushNow();
-          Utils.showToast(`时段改为 ${next.label}`, 'success');
-          this.render();
-        });
-        row.appendChild(Utils.el('td', {}, [durSpan]));
 
         // 状态切换
         const statusMap = {
@@ -2860,7 +2991,71 @@ const Views = {
     });
     wrapper.appendChild(workloadSection);
 
+    // ===== 工作日报（每人每天完成了哪些工作） =====
+    wrapper.appendChild(this.renderDailyReport(tasksInRange));
+
     return wrapper;
+  },
+
+  /* ---- 工作日报：每人每天完成了哪些工作 ---- */
+  renderDailyReport(tasksInRange) {
+    const section = Utils.el('div', { className: 'review-card' }, [
+      Utils.el('div', { className: 'review-week', textContent: '📋 工作日报 · 每人每天完成了哪些工作' }),
+    ]);
+
+    const doneTasks = tasksInRange.filter(t => t.status === 'done');
+    if (doneTasks.length === 0) {
+      section.appendChild(Utils.el('div', { className: 'review-section-content', textContent: '该周期内暂无已完成的工作。' }));
+      return section;
+    }
+
+    let anyMember = false;
+    Store.getUsers().forEach(u => {
+      const mine = doneTasks.filter(t => Store.getTaskAssigneeIds(t).includes(u.id));
+      if (mine.length === 0) return;
+      anyMember = true;
+
+      // 按日期分组（用任务计划日期归日，已完成的工作记到该天）
+      const byDay = {};
+      mine.forEach(t => {
+        const d = t.startDate || t.endDate;
+        (byDay[d] = byDay[d] || []).push(t);
+      });
+      const days = Object.keys(byDay).sort();
+
+      const memberBlock = Utils.el('div', { className: 'daily-report-member' });
+      memberBlock.appendChild(Utils.el('div', { className: 'daily-report-member-head' }, [
+        Utils.el('span', { className: 'daily-report-avatar', textContent: u.avatar || '👤' }),
+        Utils.el('span', { className: 'daily-report-name', textContent: u.name }),
+        Utils.el('span', { className: 'daily-report-role', textContent: u.role || '' }),
+        Utils.el('span', { className: 'daily-report-count', textContent: `${mine.length} 项完成` }),
+      ]));
+
+      days.forEach(d => {
+        const items = byDay[d];
+        const dayRow = Utils.el('div', { className: 'daily-report-day' });
+        dayRow.appendChild(Utils.el('div', { className: 'daily-report-date', textContent: Utils.formatDateCN(d) }));
+        const itemsWrap = Utils.el('div', { className: 'daily-report-items' });
+        items.forEach(t => {
+          const epName = Store.getEpisode(t.episodeId)?.name || '';
+          itemsWrap.appendChild(Utils.el('div', { className: 'daily-report-item' }, [
+            Utils.el('span', { className: 'daily-report-check', textContent: '✅' }),
+            Utils.el('span', { className: 'daily-report-task', textContent: t.name }),
+            Utils.el('span', { className: 'daily-report-ep', textContent: epName ? `· ${epName}` : '' }),
+          ]));
+        });
+        dayRow.appendChild(itemsWrap);
+        memberBlock.appendChild(dayRow);
+      });
+
+      section.appendChild(memberBlock);
+    });
+
+    if (!anyMember) {
+      section.appendChild(Utils.el('div', { className: 'review-section-content', textContent: '该周期内暂无已完成的工作。' }));
+    }
+
+    return section;
   },
 
   /* ---- 完成趋势图（按时段） ---- */
@@ -3366,41 +3561,7 @@ CREATE POLICY "workbench_delete" ON public.workbench
       ]),
     ]));
 
-    // 冲突提示（显示具体冲突的剧集 + 任务 + 负责人）
-    if (task) {
-      const taskConflicts = Conflict.getConflictsForTask(task.id);
-      if (taskConflicts.length > 0) {
-        const epSelf = Store.getEpisode(task.episodeId);
-        body.appendChild(Utils.el('div', { className: 'conflict-panel', style: { marginTop: '8px' } }, [
-          Utils.el('div', { className: 'conflict-panel-title', textContent: `⚠ 此任务（${epSelf?.name || '未命名'} · ${task.name}）存在 ${taskConflicts.length} 处冲突` }),
-          ...taskConflicts.map(c => {
-            const ep2 = Store.getEpisode(c.task2.episodeId);
-            const prj2 = Store.getProject(c.task2.projectId);
-            const item = Utils.el('div', {
-              className: 'conflict-list-item',
-              title: '点击查看冲突任务',
-              style: { cursor: 'pointer' },
-              onclick: () => Modals.showTaskEditor(c.task2, c.task2.episodeId, c.task2.projectId),
-            }, [
-              Utils.el('span', { textContent: '⟷', style: { color: 'var(--color-conflict)', fontWeight: '600' } }),
-              Utils.el('span', {
-                className: 'project-color-dot',
-                style: { background: prj2?.color },
-              }),
-              Utils.el('span', { className: 'conflict-ep-name', textContent: ep2?.name || '未命名剧集' }),
-              Utils.el('span', { className: 'conflict-task-name', textContent: `· ${c.task2.name}` }),
-              Utils.el('span', {
-                className: 'conflict-assignee',
-                textContent: `· ${Store.getUser(c.task2.assigneeId)?.name || ''}`,
-                style: { color: 'var(--text-tertiary)' },
-              }),
-            ]);
-            return item;
-          }),
-        ]));
-      }
-    }
-
+    // v3.7.0 起不再展示冲突提示
     modal.appendChild(body);
 
     // 底部按钮
@@ -3718,6 +3879,113 @@ CREATE POLICY "workbench_delete" ON public.workbench
         this.close();
         Views.render();
         Utils.showToast('项目信息已更新', 'success');
+      },
+    }));
+    modal.appendChild(footer);
+
+    overlay.appendChild(modal);
+    document.getElementById('modalContainer').appendChild(overlay);
+  },
+
+  // 新建日程窗口弹窗（v3.7.0）：绑定到一个团队成员（或不绑）
+  showAddScheduleWindow() {
+    Modals.close();
+    const overlay = Utils.el('div', {
+      className: 'modal-overlay',
+      onclick: (e) => { if (e.target === overlay) Modals.close(); },
+    });
+    const modal = Utils.el('div', { className: 'modal' });
+    modal.appendChild(Utils.el('div', { className: 'modal-header' }, [
+      Utils.el('div', { className: 'modal-title', textContent: '＋ 新建日程窗口' }),
+      Utils.el('button', { className: 'modal-close', textContent: '×', onclick: () => this.close() }),
+    ]));
+
+    const body = Utils.el('div', { className: 'modal-body' });
+
+    // 窗口名称
+    body.appendChild(Utils.el('div', { className: 'form-group' }, [
+      Utils.el('label', { className: 'form-label', textContent: '窗口名称（会显示在顶部菜单和侧边栏目录）' }),
+      Utils.el('input', {
+        type: 'text', className: 'form-input', id: 'newWinName',
+        placeholder: '例：小福馨日程 · Echo日程 · 临时测试',
+        maxlength: '20',
+      }),
+    ]));
+
+    // 绑定人员
+    const userSelect = Utils.el('select', { className: 'form-select', id: 'newWinUser' });
+    userSelect.appendChild(Utils.el('option', { value: '', textContent: '不绑定（暂不指定）' }));
+    Store.getUsers().forEach(u => {
+      userSelect.appendChild(Utils.el('option', { value: u.id, textContent: `${u.avatar} ${u.name} (${u.role})` }));
+    });
+    body.appendChild(Utils.el('div', { className: 'form-group' }, [
+      Utils.el('label', { className: 'form-label', textContent: '绑定到成员（决定此窗口看哪些任务）' }),
+      userSelect,
+      Utils.el('div', {
+        style: { fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '4px' },
+        textContent: '绑定后，项目计划里分配给该成员的任务会自动进入此窗口。',
+      }),
+    ]));
+
+    // 已有窗口列表（删除按钮）
+    body.appendChild(Utils.el('div', { className: 'form-group' }, [
+      Utils.el('label', { className: 'form-label', textContent: '已有日程窗口（可删除）' }),
+      (() => {
+        const listEl = Utils.el('div', { className: 'win-list' });
+        const refresh = () => {
+          listEl.innerHTML = '';
+          const wins = Store.getScheduleWindows();
+          if (wins.length === 0) {
+            listEl.appendChild(Utils.el('div', { style: { fontSize: '12px', color: 'var(--text-tertiary)' }, textContent: '（暂无）' }));
+            return;
+          }
+          wins.forEach(w => {
+            const u = w.assignedUserId ? Store.getUser(w.assignedUserId) : null;
+            const row = Utils.el('div', { className: 'win-list-row' }, [
+              Utils.el('span', { className: 'win-color', style: { background: w.color } }),
+              Utils.el('span', { className: 'win-name', textContent: w.name || '未命名' }),
+              Utils.el('span', { className: 'win-user', textContent: u ? `${u.avatar} ${u.name}` : '未绑定' }),
+              Utils.el('button', {
+                className: 'btn btn-sm btn-danger',
+                textContent: '删除',
+                onclick: () => {
+                  if (wins.length <= 1) {
+                    Utils.showToast('至少保留 1 个日程窗口', 'warning');
+                    return;
+                  }
+                  if (!confirm(`确认删除窗口「${w.name}」？\n（窗口里已排的小时任务不会删除，但该窗口不可再访问。）`)) return;
+                  Store.removeScheduleWindow(w.id);
+                  Utils.showToast(`已删除窗口「${w.name}」`, 'success');
+                  refresh();
+                  Views.render();
+                },
+              }),
+            ]);
+            listEl.appendChild(row);
+          });
+        };
+        refresh();
+        return listEl;
+      })(),
+    ]));
+
+    modal.appendChild(body);
+
+    const footer = Utils.el('div', { className: 'modal-footer' });
+    footer.appendChild(Utils.el('button', { className: 'btn btn-ghost', textContent: '关闭', onclick: () => this.close() }));
+    footer.appendChild(Utils.el('button', {
+      className: 'btn btn-primary',
+      textContent: '＋ 创建窗口',
+      onclick: () => {
+        const name = (document.getElementById('newWinName').value || '').trim();
+        const assignedUserId = document.getElementById('newWinUser').value || '';
+        const win = Store.addScheduleWindow(name, assignedUserId);
+        const winUser = assignedUserId ? Store.getUser(assignedUserId) : null;
+        Utils.showToast(`已创建日程窗口「${win.name}」${winUser ? '（绑定：' + winUser.name + '）' : '（未绑定）'}`, 'success');
+        Views.currentTab = 'window:' + win.id;
+        Views.currentView = 'hourly';
+        this.close();
+        Views.render();
       },
     }));
     modal.appendChild(footer);
@@ -4049,6 +4317,11 @@ const App = {
         item.classList.add('active');
         Views.currentView = item.dataset.view;
         Views.statusFilter = 'all';
+        // 「日程（小时）」点击时：定位到当前用户匹配的窗口
+        if (Views.currentView === 'hourly') {
+          const winId = Store.getDefaultScheduleWindowId();
+          if (winId) Views.currentTab = 'window:' + winId;
+        }
         Views.render();
       });
     });
@@ -4151,11 +4424,11 @@ const App = {
   },
 };
 /* ============================================
-   小福馨日程模块（HourlySchedule）
-   - 独立于 Store，使用独立 localStorage key (xfx_hourly_v1)
-   - 仅对前两位成员（u1 / u2）显示入口（其他用户导航项隐藏）
-   - 入口视图：Views.currentView = 'hourly'
-   - 单 mount：返回一个 DOM 节点挂到 #viewContainer
+   日程（小时）模块（HourlySchedule）
+   - v3.7.0 起改为「按窗口渲染」：mount(win) 接受一个 scheduleWindow
+   - 每个窗口绑定一个 assignedUserId，容器和已排任务均按 ownerUserId 过滤
+   - 容器若未配置 ownerUserId，则根据源任务的 assignees 自动继承到对应窗口
+   - 入口视图：Views.currentView = 'hourly' + currentTab = 'window:xxx'
    ============================================ */
 const HourlySchedule = {
   STORAGE_KEY: 'xfx_hourly_v1',
@@ -4166,10 +4439,8 @@ const HourlySchedule = {
 
   state: null,
   _root: null,
+  _window: null,            // 当前激活的 scheduleWindow 对象
   _dragContainerId: null,
-
-  /* ---------- 入口判定 ---------- */
-  isAllowed() { return Store && Store.data && ['u1', 'u2'].includes(Store.data.currentUser); },
 
   /* ---------- 数据持久化 ---------- */
   load() {
@@ -4188,15 +4459,16 @@ const HourlySchedule = {
   defaultState() {
     return {
       viewDate: '2026-08-30',
+      viewMode: 'day',
       containers: [
-        { id: 'c1', name: '小福馨IP-部署项目-定选题', projectDeadline: '2026-08-31', totalHours: 10, status: 'partial', splitHours: [{ date: '2026-08-30', hours: [10, 11, 12] }] },
-        { id: 'c2', name: '小福馨IP-部署项目-写脚本', projectDeadline: '2026-09-02', totalHours: 8, status: 'pending', splitHours: [] },
-        { id: 'c3', name: '孵化博主-账号A-改稿', projectDeadline: '2026-09-01', totalHours: 3, status: 'pending', splitHours: [] },
+        { id: 'c1', name: '小福馨IP-部署项目-定选题', projectDeadline: '2026-08-31', totalHours: 10, status: 'partial', ownerUserId: 'u1', splitHours: [{ date: '2026-08-30', hours: [10, 11, 12] }] },
+        { id: 'c2', name: '小福馨IP-部署项目-写脚本', projectDeadline: '2026-09-02', totalHours: 8, status: 'pending', ownerUserId: 'u1', splitHours: [] },
+        { id: 'c3', name: '孵化博主-账号A-改稿', projectDeadline: '2026-09-01', totalHours: 3, status: 'pending', ownerUserId: 'u2', splitHours: [] },
       ],
       scheduledTasks: [
-        { id: 't1', containerId: null, name: '临时会议', projectDeadline: null, date: '2026-08-30', startHour: 10, endHour: 12, status: 'todo', isIndependent: true },
-        { id: 't2', containerId: null, name: '突发：紧急改稿', projectDeadline: null, date: '2026-08-30', startHour: 14, endHour: 16, status: 'todo', isIndependent: true },
-        { id: 't3', containerId: 'c1', name: '定选题', projectDeadline: '2026-08-31', date: '2026-08-30', startHour: 10, endHour: 13, status: 'todo', isIndependent: false },
+        { id: 't1', containerId: null, name: '小福馨临时会议', projectDeadline: null, date: '2026-08-30', startHour: 10, endHour: 12, status: 'todo', isIndependent: true, ownerUserId: 'u1' },
+        { id: 't2', containerId: null, name: 'Echo 突发：紧急改稿', projectDeadline: null, date: '2026-08-30', startHour: 14, endHour: 16, status: 'todo', isIndependent: true, ownerUserId: 'u2' },
+        { id: 't3', containerId: 'c1', name: '定选题', projectDeadline: '2026-08-31', date: '2026-08-30', startHour: 10, endHour: 13, status: 'todo', isIndependent: false, ownerUserId: 'u1' },
       ],
     };
   },
@@ -4238,9 +4510,42 @@ const HourlySchedule = {
     const task = Store.getTask(c.sourceTaskId);
     return !!(task && task.status === 'done');
   },
-  // 待拆解池中可见的容器（排除来源任务已完成的）
+  // 当前窗口绑定的用户 id；旧数据未配置 ownerUserId 的容器根据 sourceTask 的 assignees 推断
+  _currentUserId() {
+    if (this._window && this._window.assignedUserId) return this._window.assignedUserId;
+    return (Store && Store.data && Store.data.currentUser) || '';
+  },
+  // 「未分配人」容器在这里直接不显示
+  _passesOwner(c) {
+    const cur = this._currentUserId();
+    if (!cur) return false;
+    if (c.ownerUserId) return c.ownerUserId === cur;
+    // 旧容器没 ownerUserId 时：根据 sourceTask 的 assignees 推断
+    if (c.sourceTaskId && typeof Store !== 'undefined') {
+      const t = Store.getTask(c.sourceTaskId);
+      if (t) return Store.getTaskAssigneeIds(t).includes(cur);
+    }
+    return false;
+  },
+  _passesOwnerTask(t) {
+    const cur = this._currentUserId();
+    if (!cur) return false;
+    if (t.ownerUserId) return t.ownerUserId === cur;
+    // 兼容：旧已排任务属于独立任务时，回到其所属容器判断
+    if (t.containerId) {
+      const c = this.state.containers.find(x => x.id === t.containerId);
+      if (c && c.ownerUserId) return c.ownerUserId === cur;
+      if (c && c.sourceTaskId && typeof Store !== 'undefined') {
+        const task = Store.getTask(c.sourceTaskId);
+        if (task) return Store.getTaskAssigneeIds(task).includes(cur);
+      }
+    }
+    return false;
+  },
+  // 待拆解池中可见的容器（排除来源任务已完成的 + ownerUserId 不匹配的）
   visibleContainers() {
-    return this.state.containers.filter(c => !this.isSourceDone(c));
+    const cur = this._currentUserId();
+    return this.state.containers.filter(c => !this.isSourceDone(c) && this._passesOwner(c));
   },
   refreshStatuses() {
     this.state.containers.forEach(c => {
@@ -4293,12 +4598,15 @@ const HourlySchedule = {
   },
 
   /* ---------- 渲染入口 ---------- */
-  mount() {
+  mount(win) {
     if (!this.state) this.load();
+    this._window = win;
     this.refreshStatuses();
-    const cu = (typeof Store !== 'undefined' && Store.getCurrentUser) ? Store.getCurrentUser() : null;
-    const cuName = (cu && cu.name) || '小福馨';
-    const cuAvatar = (cu && cu.avatar) || '🌸';
+    const winUser = win && win.assignedUserId ? Store.getUser(win.assignedUserId) : null;
+    const winName = (win && win.name) || '日程';
+    const winIcon = (win && win.icon) || '📅';
+    const winUserName = (winUser && winUser.name) || '未指定';
+    const winAvatar = (winUser && winUser.avatar) || winIcon;
     const root = document.createElement('div');
     root.className = 'xfx-hy-root xfx-hy-view';
     root.innerHTML = `
@@ -4309,10 +4617,10 @@ const HourlySchedule = {
       </div>
       <header class="xfx-hy-top">
         <div class="xfx-hy-top-brand">
-          <div class="xfx-hy-top-mark">${cuAvatar}</div>
+          <div class="xfx-hy-top-mark">${winAvatar}</div>
           <div>
-            <div class="xfx-hy-top-title">${cuName}日程</div>
-            <div class="xfx-hy-top-sub">小时级日程管理</div>
+            <div class="xfx-hy-top-title">${this.escapeHtml(winName)}</div>
+            <div class="xfx-hy-top-sub">${this.escapeHtml(winUserName)} · 小时级日程管理</div>
           </div>
         </div>
         <div class="xfx-hy-spacer"></div>
@@ -4372,8 +4680,11 @@ const HourlySchedule = {
     if (!this._root) return;
     const root = this._root.querySelector('#xfxHyGroups');
     const groups = {};
-    const hiddenDone = this.state.containers.length - this.visibleContainers().length;
-    this.visibleContainers().forEach(c => {
+    const visible = this.visibleContainers();
+    const hiddenDone = this.state.containers.filter(c => this.isSourceDone(c)).length;
+    const hiddenOwner = this.state.containers.filter(c => !this.isSourceDone(c) && !this._passesOwner(c)).length;
+    const hiddenTotal = this.state.containers.length - visible.length;
+    visible.forEach(c => {
       const k = this.groupKey(c.name);
       (groups[k] = groups[k] || []).push(c);
     });
@@ -4390,9 +4701,17 @@ const HourlySchedule = {
           <div class="xfx-hy-group-body">${items.map(c => this._containerCard(c)).join('')}</div>
         </div>`;
     }).join('');
+    let emptyTip = '';
+    if (hiddenDone > 0 && hiddenOwner > 0) {
+      emptyTip = `${hiddenDone} 个容器因项目层任务已完成、${hiddenOwner} 个容器未归本窗口，已自动隐藏`;
+    } else if (hiddenDone > 0) {
+      emptyTip = `${hiddenDone} 个容器因项目层任务已完成而自动隐藏`;
+    } else if (hiddenOwner > 0) {
+      emptyTip = `${hiddenOwner} 个容器未分配到本窗口，已自动隐藏（它们归属其他成员的日程）`;
+    }
     root.innerHTML = html
-      || (hiddenDone > 0
-        ? `<div class="xfx-hy-empty-tip">暂无待拆解任务<br><span style="font-size:11px;color:var(--xfx-text-3)">${hiddenDone} 个容器因项目层任务已完成而自动隐藏</span></div>`
+      || (hiddenTotal > 0
+        ? `<div class="xfx-hy-empty-tip">暂无待拆解任务<br><span style="font-size:11px;color:var(--xfx-text-3)">${emptyTip || '请确认项目层任务已分配到本窗口成员'}</span></div>`
         : '<div class="xfx-hy-empty-tip">暂无待拆解任务</div>');
   },
 
@@ -4440,7 +4759,7 @@ const HourlySchedule = {
     if ((this.state.viewMode || 'day') === 'week') { this._renderWeekTimeline(); return; }
     const grid = this._root.querySelector('#xfxHyTlGrid');
     const date = this.state.viewDate;
-    const tasks = this.state.scheduledTasks.filter(t => t.date === date);
+    const tasks = this.state.scheduledTasks.filter(t => t.date === date && this._passesOwnerTask(t));
     const conflicts = this.calcConflicts(date);
     const rows = [];
     for (let h = this.HOUR_START; h < this.HOUR_END + 1; h++) {
@@ -4510,7 +4829,7 @@ const HourlySchedule = {
       `<div>${String(this.HOUR_START + i).padStart(2, '0')}:00</div>`).join('');
 
     const cols = days.map(ds => {
-      const tasks = this.state.scheduledTasks.filter(t => t.date === ds);
+      const tasks = this.state.scheduledTasks.filter(t => t.date === ds && this._passesOwnerTask(t));
       const conflicts = this.calcConflicts(ds);
       tasks.forEach(t => {
         cnt++;
@@ -4764,11 +5083,13 @@ const HourlySchedule = {
       else c.splitHours.push({ date, hours: selected });
 
       this.state.scheduledTasks = this.state.scheduledTasks.filter(t => !(t.containerId === c.id && t.date === date));
+      const winUserId = this._currentUserId();
       ranges.forEach(([sh, eh]) => {
         this.state.scheduledTasks.push({
           id: this.uid(), containerId: c.id, name: c.name.split('-').pop(),
           projectDeadline: c.projectDeadline, date, startHour: sh, endHour: eh,
           status: 'todo', isIndependent: false,
+          ownerUserId: winUserId || c.ownerUserId || '',
         });
       });
       this.refreshStatuses();
@@ -5006,6 +5327,7 @@ const HourlySchedule = {
       const name = mask.querySelector('#xfxHyAddName').value.trim();
       const date = mask.querySelector('#xfxHyAddDate').value;
       const sh = +selS.value, eh = +selE.value;
+      const ownerUserId = this._currentUserId();
       if (!name) { mask.querySelector('#xfxHyAddName').focus(); return; }
       if (!(sh < eh)) return;
       if (eh <= this.EOD_HOUR) {
@@ -5014,6 +5336,7 @@ const HourlySchedule = {
           projectDeadline: null,
           date, startHour: sh, endHour: eh,
           status: 'todo', isIndependent: true,
+          ownerUserId,
         });
       } else {
         this.state.scheduledTasks.push({
@@ -5021,6 +5344,7 @@ const HourlySchedule = {
           projectDeadline: null,
           date, startHour: sh, endHour: this.EOD_HOUR,
           status: 'todo', isIndependent: true,
+          ownerUserId,
         });
         const overflow = eh - this.EOD_HOUR;
         const nextDate = this.addDays(date, 1);
@@ -5029,6 +5353,7 @@ const HourlySchedule = {
           projectDeadline: null,
           date: nextDate, startHour: this.HOUR_START, endHour: this.HOUR_START + overflow,
           status: 'todo', isIndependent: true,
+          ownerUserId,
         });
       }
       this.save(); this.closeModal(); this._renderAll();
@@ -5038,7 +5363,7 @@ const HourlySchedule = {
   /* ---------- 弹窗：下班确认 ---------- */
   openEodModal() {
     const date = this.state.viewDate;
-    const tasks = this.state.scheduledTasks.filter(t => t.date === date).sort((a, b) => a.startHour - b.startHour);
+    const tasks = this.state.scheduledTasks.filter(t => t.date === date && this._passesOwnerTask(t)).sort((a, b) => a.startHour - b.startHour);
     if (tasks.length === 0) {
       this.openAlertModal('今日无任务', `${this.dateLabelShort(date)} 没有任何已排任务，无需下班确认。`);
       return;
@@ -5324,6 +5649,7 @@ const HourlySchedule = {
     createBtn.onclick = () => {
       if (selected.size === 0) return;
       let added = 0;
+      const winUserId = this._currentUserId();
       selected.forEach(taskId => {
         const task = Store.getTask(taskId);
         if (!task) return;
@@ -5337,6 +5663,7 @@ const HourlySchedule = {
           id: 'c_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
           name: containerName,
           sourceTaskId: task.id,
+          ownerUserId: winUserId || Store.getTaskAssigneeIds(task)[0] || '',
           projectDeadline: task.endDate || task.startDate || this.fmt(new Date()),
           totalHours: 1,
           status: 'pending',
