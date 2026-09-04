@@ -2379,6 +2379,21 @@ ul, ol { list-style: none; }
   margin-top: -10px;
 }
 
+/* 加班时段（19–23）视觉区分：背景略深 + 标签字色淡化 */
+.xfx-hy-hour-row-eod {
+  background: linear-gradient(180deg, rgba(229, 192, 136, 0.04) 0%, rgba(229, 192, 136, 0.08) 100%);
+}
+.xfx-hy-hour-row-eod .xfx-hy-hour-label {
+  color: #B49A6E;
+  font-weight: 400;
+}
+.xfx-hy-hour-row-eod .xfx-hy-hour-cell {
+  border-left-color: rgba(229, 192, 136, 0.18);
+}
+.xfx-hy-hour-row-eod .xfx-hy-hour-cell.drop-hover {
+  background: rgba(229, 192, 136, 0.18);
+}
+
 /* 时间块 */
 .xfx-hy-tb {
   position: absolute;

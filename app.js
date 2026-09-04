@@ -3,8 +3,8 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.7.0';
-window.__APP_BUILD_DATE__ = '2026-09-04';
+window.__APP_VERSION__ = 'v3.8.0';
+window.__APP_BUILD_DATE__ = '2026-09-05';
 
 /* ===== 配置常量 ===== */
 
@@ -1575,19 +1575,6 @@ const Views = {
     document.querySelectorAll('.nav-item').forEach(n => {
       n.classList.toggle('active', n.dataset.view === this.currentView);
     });
-  },
-
-  // 同步「日程（小时）」导航项可见性（v3.7.0 起改为按 scheduleWindows 任意成员都可访问）
-  syncHourlyNavVisibility() {
-    const item = document.getElementById('hourlyNavItem');
-    if (!item) return;
-    const hasWindows = Store.getScheduleWindows().length > 0;
-    item.style.display = hasWindows ? '' : 'none';
-    if (!hasWindows && this.currentView === 'hourly') {
-      this.currentView = 'schedule';
-      this.currentTab = Store.getProjects()[0] ? Store.getProjects()[0].id : 'p1';
-      this.syncNavActive();
-    }
   },
 
   // 渲染侧边栏
@@ -4317,10 +4304,9 @@ const App = {
         item.classList.add('active');
         Views.currentView = item.dataset.view;
         Views.statusFilter = 'all';
-        // 「日程（小时）」点击时：定位到当前用户匹配的窗口
-        if (Views.currentView === 'hourly') {
-          const winId = Store.getDefaultScheduleWindowId();
-          if (winId) Views.currentTab = 'window:' + winId;
+        // 回到总览时，如果当前 tab 是日程窗口，要切回第一个项目 tab，否则 renderContent 会再跳回 hourly
+        if (Views.currentView === 'schedule' && Views.currentTab.startsWith('window:')) {
+          Views.currentTab = Store.getProjects()[0] ? Store.getProjects()[0].id : 'p1';
         }
         Views.render();
       });
@@ -4331,8 +4317,6 @@ const App = {
       Store.setCurrentUser(e.target.value);
       const user = Store.getCurrentUser();
       Utils.showToast(`已切换到 ${user.name}`, 'info');
-      // 同步「日程（小时）」导航项可见性：非负责人时该导航隐藏；若当前已在该视图则自动回退
-      Views.syncHourlyNavVisibility();
     });
 
     // 新建剧集
@@ -4394,9 +4378,6 @@ const App = {
       });
     }
 
-    // 同步「日程（小时）」导航项可见性（默认按 currentUser）
-    Views.syncHourlyNavVisibility();
-
     // 初始渲染（登录门通过前被遮罩盖住，不暴露数据）
     Views.render();
 
@@ -4432,10 +4413,10 @@ const App = {
    ============================================ */
 const HourlySchedule = {
   STORAGE_KEY: 'xfx_hourly_v1',
-  HOUR_START: 10,
-  HOUR_END: 18,
-  EOD_HOUR: 19,
-  END_MAX: 22, // 跨日续接上限
+  HOUR_START: 8,
+  HOUR_END: 23, // 时间线最末小时格（含 23 这一行 → 对应 23:00–24:00）
+  EOD_HOUR: 19, // 下班参考时间；19–24 点仍允许排任务
+  END_MAX: 24, // 弹窗 endHour 选项上限（含 24:00）
 
   state: null,
   _root: null,
@@ -4762,7 +4743,8 @@ const HourlySchedule = {
     const tasks = this.state.scheduledTasks.filter(t => t.date === date && this._passesOwnerTask(t));
     const conflicts = this.calcConflicts(date);
     const rows = [];
-    for (let h = this.HOUR_START; h < this.HOUR_END + 1; h++) {
+    // 正常时段 10-18
+    for (let h = this.HOUR_START; h < this.EOD_HOUR; h++) {
       rows.push(`
         <div class="xfx-hy-hour-row">
           <div class="xfx-hy-hour-label">${String(h).padStart(2,'0')}:00</div>
@@ -4771,7 +4753,18 @@ const HourlySchedule = {
                ondrop="HourlySchedule.onHourDrop(event, ${h})"></div>
         </div>`);
     }
-    rows.push(`<div class="xfx-hy-eod"><span class="xfx-hy-pill-eod">⏰ ${this.EOD_HOUR}:00 下班</span></div>`);
+    // 下班参考线（仅视觉提示，不再拦截任务）
+    rows.push(`<div class="xfx-hy-eod"><span class="xfx-hy-pill-eod">🌙 ${this.EOD_HOUR}:00 下班参考 · 仍可加班排任务</span></div>`);
+    // 加班时段 EOD_HOUR – HOUR_END
+    for (let h = this.EOD_HOUR; h <= this.HOUR_END; h++) {
+      rows.push(`
+        <div class="xfx-hy-hour-row xfx-hy-hour-row-eod">
+          <div class="xfx-hy-hour-label">${String(h).padStart(2,'0')}:00</div>
+          <div class="xfx-hy-hour-cell xfx-hy-hour-cell-eod" data-hour="${h}"
+               ondragover="HourlySchedule.onHourDragOver(event)" ondragleave="HourlySchedule.onHourDragLeave(event)"
+               ondrop="HourlySchedule.onHourDrop(event, ${h})"></div>
+        </div>`);
+    }
 
     const blocks = tasks.map(t => {
       const top = (t.startHour - this.HOUR_START) * 56;
@@ -5179,10 +5172,10 @@ const HourlySchedule = {
       let conflict = false;
       for (let h = sh; h < eh; h++) if (busy.has(h)) { conflict = true; break; }
       if (conflict) warn.textContent = '⚠️ 该时段与同日期其他任务存在重叠（允许保存，会标红提示）';
-      else if (isIndependent && eh > this.EOD_HOUR) {
-        warn.textContent = `ℹ️ 超过 19:00 的 ${eh - this.EOD_HOUR} 小时会自动续接到 ${this.dateLabelShort(this.addDays(date, 1))} 10:00`;
+      else if (isIndependent && sh >= this.EOD_HOUR) {
+        warn.textContent = '🌙 19:00 后为晚间加班时段（仍可保存）';
       } else if (!isIndependent && eh > this.EOD_HOUR) {
-        warn.textContent = 'ℹ️ 容器任务超过 19:00 的部分会被截断丢弃（容器按天排）';
+        warn.textContent = 'ℹ️ 容器任务 19:00 后视为加班（仍可保存到 24:00）';
       } else warn.textContent = '';
       warn.hidden = !warn.textContent;
     };
@@ -5216,48 +5209,31 @@ const HourlySchedule = {
       if (!newName) { mask.querySelector('#xfxHyEditName').focus(); return; }
       if (!(newSh < newEh)) return;
 
-      if (isIndependent && newEh > this.EOD_HOUR) {
-        this.state.scheduledTasks = this.state.scheduledTasks.filter(x => x.id !== id);
-        this.state.scheduledTasks.push({
-          id: this.uid(), containerId: null, name: newName,
-          projectDeadline: null,
-          date: newDate, startHour: newSh, endHour: this.EOD_HOUR,
-          status: newStatus, isIndependent: true,
-        });
-        const overflow = newEh - this.EOD_HOUR;
-        const nextDate = this.addDays(newDate, 1);
-        this.state.scheduledTasks.push({
-          id: this.uid(), containerId: null, name: newName + '（续）',
-          projectDeadline: null,
-          date: nextDate, startHour: this.HOUR_START, endHour: this.HOUR_START + overflow,
-          status: newStatus, isIndependent: true,
-        });
-      } else {
-        const safeEh = Math.min(newEh, this.EOD_HOUR);
-        if (t.containerId) {
-          const c = this.state.containers.find(x => x.id === t.containerId);
-          if (c) {
-            const entry = c.splitHours.find(s => s.date === t.date);
-            if (entry) {
-              entry.hours = entry.hours.filter(h => h < t.startHour || h >= t.endHour);
-              if (entry.hours.length === 0) c.splitHours = c.splitHours.filter(s => s !== entry);
-            }
-            const newEntry = c.splitHours.find(s => s.date === newDate);
-            const newHours = [];
-            for (let h = newSh; h < safeEh; h++) newHours.push(h);
-            if (newHours.length) {
-              if (newEntry) {
-                const merged = new Set([...newEntry.hours, ...newHours]);
-                newEntry.hours = [...merged].sort((a, b) => a - b);
-              } else {
-                c.splitHours.push({ date: newDate, hours: newHours });
-              }
-            }
-            this.refreshStatuses();
+      // v3.7.0+：19–24 点都允许直接排到当天，不再强制拆两段、跨到次日
+      const safeEh = Math.min(newEh, this.END_MAX);
+      if (t.containerId) {
+        const c = this.state.containers.find(x => x.id === t.containerId);
+        if (c) {
+          const entry = c.splitHours.find(s => s.date === t.date);
+          if (entry) {
+            entry.hours = entry.hours.filter(h => h < t.startHour || h >= t.endHour);
+            if (entry.hours.length === 0) c.splitHours = c.splitHours.filter(s => s !== entry);
           }
+          const newEntry = c.splitHours.find(s => s.date === newDate);
+          const newHours = [];
+          for (let h = newSh; h < safeEh; h++) newHours.push(h);
+          if (newHours.length) {
+            if (newEntry) {
+              const merged = new Set([...newEntry.hours, ...newHours]);
+              newEntry.hours = [...merged].sort((a, b) => a - b);
+            } else {
+              c.splitHours.push({ date: newDate, hours: newHours });
+            }
+          }
+          this.refreshStatuses();
         }
-        t.name = newName; t.date = newDate; t.startHour = newSh; t.endHour = safeEh; t.status = newStatus;
       }
+      t.name = newName; t.date = newDate; t.startHour = newSh; t.endHour = safeEh; t.status = newStatus;
       this.save(); this.closeModal(); this._renderAll();
     };
   },
@@ -5313,7 +5289,7 @@ const HourlySchedule = {
       const sh = +selS.value, eh = +selE.value;
       let hint = '';
       if (!(sh < eh)) hint = '结束小时必须大于开始小时';
-      else if (eh > this.EOD_HOUR) hint = `超过 19:00 的 ${eh - this.EOD_HOUR} 小时会自动续接到次日 10:00`;
+      else if (sh >= this.EOD_HOUR) hint = '🌙 晚间加班时段（仍可保存）';
       mask.querySelector('#xfxHyAddConfirmBtn').disabled = /必须/.test(hint || '');
       const h = mask.querySelector('#xfxHyAddHint');
       h.textContent = hint || '';
@@ -5330,32 +5306,14 @@ const HourlySchedule = {
       const ownerUserId = this._currentUserId();
       if (!name) { mask.querySelector('#xfxHyAddName').focus(); return; }
       if (!(sh < eh)) return;
-      if (eh <= this.EOD_HOUR) {
-        this.state.scheduledTasks.push({
-          id: this.uid(), containerId: null, name,
-          projectDeadline: null,
-          date, startHour: sh, endHour: eh,
-          status: 'todo', isIndependent: true,
-          ownerUserId,
-        });
-      } else {
-        this.state.scheduledTasks.push({
-          id: this.uid(), containerId: null, name,
-          projectDeadline: null,
-          date, startHour: sh, endHour: this.EOD_HOUR,
-          status: 'todo', isIndependent: true,
-          ownerUserId,
-        });
-        const overflow = eh - this.EOD_HOUR;
-        const nextDate = this.addDays(date, 1);
-        this.state.scheduledTasks.push({
-          id: this.uid(), containerId: null, name: name + '（续）',
-          projectDeadline: null,
-          date: nextDate, startHour: this.HOUR_START, endHour: this.HOUR_START + overflow,
-          status: 'todo', isIndependent: true,
-          ownerUserId,
-        });
-      }
+      // v3.7.0+：19–24 点都允许直接排到当天，不再强制拆两段、跨到次日
+      this.state.scheduledTasks.push({
+        id: this.uid(), containerId: null, name,
+        projectDeadline: null,
+        date, startHour: sh, endHour: eh,
+        status: 'todo', isIndependent: true,
+        ownerUserId,
+      });
       this.save(); this.closeModal(); this._renderAll();
     };
   },

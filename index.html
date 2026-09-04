@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="app-version" content="v3.7.0">
-  <meta name="app-build-date" content="2026-09-04">
-  <title>团队日程工作台 · v3.7.0</title>
-  <link rel="stylesheet" href="style.css?v=20260904-v3.7">
+  <meta name="app-version" content="v3.8.0">
+  <meta name="app-build-date" content="2026-09-05">
+  <title>团队日程工作台 · v3.8.0</title>
+  <link rel="stylesheet" href="style.css?v=20260905-v3.8">
 </head>
 <body>
   <div id="app">
@@ -33,11 +33,6 @@
         <a class="nav-item" data-view="analysis" title="数据分析">
           <span class="nav-icon">📈</span>
           <span class="nav-label">数据分析</span>
-        </a>
-        <!-- 前两位成员可用：小时级日程模块 默认隐藏，由 App.init 根据 currentUser 切换 -->
-        <a class="nav-item" id="hourlyNavItem" data-view="hourly" title="小时级日程（前两位成员）" style="display:none">
-          <span class="nav-icon">⏰</span>
-          <span class="nav-label">日程（小时）</span>
         </a>
       </nav>
 
@@ -94,7 +89,7 @@
 
   <!-- Supabase SDK（多人同步 PostgreSQL + Realtime） -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="app.js?v=20260904-v3.7"></script>
+  <script src="app.js?v=20260905-v3.8"></script>
 
   <!-- 版本号 chip：右下角小浮窗，便于对照"现在跑的是哪个版本" -->
   <div id="versionChip" title="当前版本" style="
@@ -104,7 +99,7 @@
     box-shadow: 0 2px 8px rgba(0,0,0,0.12); cursor: pointer; user-select: none;
     display: none;
   ">
-    v3.7.0
+    v3.8.0
   </div>
   <script>
     // 显示版本号 chip（页面所有 JS 执行完毕后）
