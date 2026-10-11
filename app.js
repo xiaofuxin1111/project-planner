@@ -3,8 +3,8 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.0';
-window.__APP_BUILD_DATE__ = '2026-09-05';
+window.__APP_VERSION__ = 'v3.8.1';
+window.__APP_BUILD_DATE__ = '2026-10-12';
 
 /* ===== 配置常量 ===== */
 
@@ -4548,6 +4548,13 @@ const HourlySchedule = {
     if (name.startsWith('写书') || name.startsWith('书籍')) return '2';
     return '1';
   },
+  /* 周视图任务块的项目标识：归属容器 → 项目分组名 + 色号；独立任务无归属 */
+  _taskProjectLabel(t) {
+    if (t.isIndependent || !t.containerId) return { label: '独立', color: 'indep' };
+    const c = this.state.containers.find(x => x.id === t.containerId);
+    if (!c) return { label: '独立', color: 'indep' };
+    return { label: this.groupKey(c.name).replace(' ', ''), color: this.colorKey(c.name) };
+  },
   calcConflicts(date) {
     const tasks = this.state.scheduledTasks.filter(t => t.date === date);
     const ids = new Set();
@@ -4838,18 +4845,24 @@ const HourlySchedule = {
       }).join('');
       const blocks = tasks.map(t => {
         const top = (t.startHour - this.HOUR_START) * H;
-        const height = Math.max(24, (t.endHour - t.startHour) * H - 4);
+        // 高度只留 1px 呼吸缝，让彩色块边框与小时格线视觉对齐
+        const height = Math.max(24, (t.endHour - t.startHour) * H - 2);
         const cls = ['xfx-hy-tb', 'xfx-hy-tb-mini'];
         if (t.isIndependent) cls.push('xfx-hy-tb-indep');
         if (t.status === 'done') cls.push('xfx-hy-tb-done');
         if (conflicts.has(t.id)) cls.push('xfx-hy-tb-conflict');
+        // 项目归属：容器 → 项目分组名（小福馨IP / 孵化博主 / 写书）；独立任务无归属
+        const proj = this._taskProjectLabel(t);
+        const timeLabel = `${String(t.startHour).padStart(2, '0')}:00–${String(t.endHour).padStart(2, '0')}:00`;
+        const compact = height < 44; // 高度不足时省略项目行（左侧项目色条仍可辨识）
         return `
-          <div class="${cls.join(' ')}"
-               style="top:${top + 2}px; height:${height}px"
+          <div class="${cls.join(' ')}" data-color="${proj.color}"
+               style="top:${top + 1}px; height:${height}px"
                onclick="HourlySchedule.onTaskClick(event, '${t.id}')"
-               title="${this.dateLabelShort(ds)} · 点击编辑 · ${this.escapeHtml(t.name)}">
+               title="${this.dateLabelShort(ds)} · ${this.escapeHtml(proj.label)} · ${this.escapeHtml(t.name)} · ${timeLabel} · 点击编辑">
+            ${compact ? '' : `<div class="xfx-hy-tb-proj" data-color="${proj.color}">${this.escapeHtml(proj.label)}</div>`}
             <div class="xfx-hy-tb-name">${this.escapeHtml(t.name)}</div>
-            <div class="xfx-hy-tb-time">${String(t.startHour).padStart(2, '0')}-${String(t.endHour).padStart(2, '0')}</div>
+            <div class="xfx-hy-tb-time">${compact ? `${this.escapeHtml(proj.label)} · ` : ''}${timeLabel}</div>
           </div>`;
       }).join('');
       return `<div class="xfx-hy-wk-col ${ds === today ? 'is-today' : ''}" data-date="${ds}">${cells}${blocks}</div>`;
