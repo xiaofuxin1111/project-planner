@@ -957,8 +957,9 @@
 
       // 任务块
       const blocks = tasks.map(t => {
-        const top = (t.startHour - HOUR_START) * 56;
-        const height = (t.endHour - t.startHour) * 56 - 4;
+        // top = grid padding-top (12px) + (startHour offset * hour height) + 4px visual gap
+        const top = 12 + (t.startHour - HOUR_START) * 56 + 4;
+        const height = (t.endHour - t.startHour) * 56 - 8;  // 4px gap top + 4px gap bottom
         const isConflict = conflicts.has(t.id);
         const classes = ['task-block'];
         if (t.isIndependent) classes.push('independent');
@@ -966,7 +967,7 @@
         if (isConflict) classes.push('conflict');
         return `
           <div class="${classes.join(' ')}"
-               style="top:${top + 4}px; height:${height}px"
+               style="top:${top}px; height:${height}px"
                onclick="onTaskClick(event, '${t.id}')"
                title="点击查看/删除 · ${t.name}">
             <div class="name">${escapeHtml(t.name)}</div>

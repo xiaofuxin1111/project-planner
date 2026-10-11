@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>Timeline Layout Test</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f5f5f5; }
+  :root {
+    --xfx-hour-h: 56px;
+    --xfx-hour-label-w: 64px;
+  }
+  .xfx-hy-tl-grid {
+    position: relative;
+    padding: 12px 24px 32px;
+    background: #fff;
+    margin: 20px;
+    border: 1px solid #ddd;
+  }
+  .xfx-hy-hour-row {
+    display: flex; align-items: stretch;
+    height: var(--xfx-hour-h);
+    border-bottom: 1px solid #eee;
+    position: relative;
+  }
+  .xfx-hy-hour-label {
+    width: var(--xfx-hour-label-w);
+    font-size: 11px; color: #999;
+    padding-top: 6px; flex-shrink: 0;
+  }
+  .xfx-hy-hour-cell {
+    flex: 1; position: relative;
+    border-left: 1px solid #eee;
+  }
+  .xfx-hy-eod {
+    position: relative;
+    left: var(--xfx-hour-label-w);
+    margin-top: -8px;
+    padding: 0 24px 0 0;
+    font-size: 11px; color: #999;
+    text-align: right;
+  }
+  .xfx-hy-tb {
+    position: absolute;
+    left: calc(var(--xfx-hour-label-w) + 8px);
+    right: 24px;
+    background: #fff;
+    border: 1px solid #4a90d9;
+    border-left: 4px solid #4a90d9;
+    border-radius: 8px;
+    padding: 8px 12px;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .xfx-hy-tb-name { font-size: 13px; font-weight: 500; }
+  .xfx-hy-tb-time { font-size: 11px; color: #666; }
+  
+  /* Debug overlay */
+  .debug-info {
+    position: fixed; top: 10px; right: 10px;
+    background: #333; color: #0f0; padding: 12px;
+    font-family: monospace; font-size: 12px;
+    border-radius: 8px; z-index: 9999;
+  }
+</style>
+</head>
+<body>
+
+<div class="debug-info" id="debugInfo">Loading...</div>
+
+<div class="xfx-hy-tl-grid" id="xfxHyTlGrid"></div>
+
+<script>
+const HOUR_START = 10;
+const HOUR_END = 18;
+const EOD_HOUR = 19;
+
+// Simulated tasks
+const tasks = [
+  { id: 't1', name: '临时会议', startHour: 10, endHour: 12, isIndependent: true },
+  { id: 't2', name: '突发：紧急改稿', startHour: 14, endHour: 16, isIndependent: true },
+  { id: 't3', name: '定选题', startHour: 10, endHour: 13, isIndependent: false },
+];
+
+const grid = document.getElementById('xfxHyTlGrid');
+
+// Render hour rows
+const rows = [];
+for (let h = HOUR_START; h < HOUR_END + 1; h++) {
+  rows.push(`
+    <div class="xfx-hy-hour-row">
+      <div class="xfx-hy-hour-label">${String(h).padStart(2,'0')}:00</div>
+      <div class="xfx-hy-hour-cell"></div>
+    </div>`);
+}
+rows.push(`<div class="xfx-hy-eod"><span>⏰ ${EOD_HOUR}:00 下班</span></div>`);
+
+// Render task blocks
+const blocks = tasks.map(t => {
+  const top = (t.startHour - HOUR_START) * 56;
+  const height = (t.endHour - t.startHour) * 56 - 4;
+  return `
+    <div class="xfx-hy-tb"
+         style="top:${top + 4}px; height:${height}px">
+      <div class="xfx-hy-tb-name">${t.name}</div>
+      <div class="xfx-hy-tb-time">${String(t.startHour).padStart(2,'0')}:00 — ${String(t.endHour).padStart(2,'0')}:00</div>
+    </div>`;
+}).join('');
+
+grid.innerHTML = rows.join('') + blocks;
+
+// Debug: measure actual positions
+setTimeout(() => {
+  const gridRect = grid.getBoundingClientRect();
+  const hourRows = grid.querySelectorAll('.xfx-hy-hour-row');
+  const tbs = grid.querySelectorAll('.xfx-hy-tb');
+  
+  let info = `Grid: top=${gridRect.top} padding-top=12px\n\n`;
+  info += 'Hour rows:\n';
+  hourRows.forEach((row, i) => {
+    const r = row.getBoundingClientRect();
+    const hour = HOUR_START + i;
+    info += `  ${hour}:00 → top=${(r.top - gridRect.top).toFixed(0)}px height=${r.height.toFixed(0)}px\n`;
+  });
+  
+  info += '\nTask blocks:\n';
+  tbs.forEach((tb, i) => {
+    const r = tb.getBoundingClientRect();
+    const t = tasks[i];
+    const expectedTop = (t.startHour - HOUR_START) * 56 + 4;
+    info += `  ${t.name} (${t.startHour}-${t.endHour}) → top=${(r.top - gridRect.top).toFixed(0)}px (expected ${expectedTop}px)\n`;
+  });
+  
+  document.getElementById('debugInfo').textContent = info;
+  console.log(info);
+}, 100);
+</script>
+</body>
+</html>

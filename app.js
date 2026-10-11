@@ -3,8 +3,8 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.0.0';
-window.__APP_BUILD_DATE__ = '2026-09-01';
+window.__APP_VERSION__ = 'v3.0.1';
+window.__APP_BUILD_DATE__ = '2026-10-12';
 
 /* ===== 配置常量 ===== */
 
@@ -3962,15 +3962,16 @@ const HourlySchedule = {
     rows.push(`<div class="xfx-hy-eod"><span class="xfx-hy-pill-eod">⏰ ${this.EOD_HOUR}:00 下班</span></div>`);
 
     const blocks = tasks.map(t => {
-      const top = (t.startHour - this.HOUR_START) * 56;
-      const height = (t.endHour - t.startHour) * 56 - 4;
+      // top = grid padding-top (12px) + (startHour offset * hour height) + 4px visual gap
+      const top = 12 + (t.startHour - this.HOUR_START) * 56 + 4;
+      const height = (t.endHour - t.startHour) * 56 - 8;  // 4px gap top + 4px gap bottom
       const cls = ['xfx-hy-tb'];
       if (t.isIndependent) cls.push('xfx-hy-tb-indep');
       if (t.status === 'done') cls.push('xfx-hy-tb-done');
       if (conflicts.has(t.id)) cls.push('xfx-hy-tb-conflict');
       return `
         <div class="${cls.join(' ')}"
-             style="top:${top + 4}px; height:${height}px"
+             style="top:${top}px; height:${height}px"
              onclick="HourlySchedule.onTaskClick(event, '${t.id}')"
              title="点击编辑 · ${this.escapeHtml(t.name)}">
           <div class="xfx-hy-tb-name">${this.escapeHtml(t.name)}</div>

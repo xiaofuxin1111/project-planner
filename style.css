@@ -1952,6 +1952,7 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
    - 变量定义在 .xfx-hy-root 上，避免污染 :root
    ============================================ */
 
+.xfx-hy-view,
 .xfx-hy-root {
   /* 本模块专用变量 */
   --xfx-bg-page: #FAFAF8;
