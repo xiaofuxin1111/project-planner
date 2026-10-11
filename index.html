@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="app-version" content="v3.0.1">
-  <meta name="app-build-date" content="2026-10-12">
-  <title>团队日程工作台 · v3.0.1</title>
-  <link rel="stylesheet" href="style.css?v=20261012-v301">
+  <meta name="app-version" content="v3.8.0">
+  <meta name="app-build-date" content="2026-09-05">
+  <title>团队日程工作台 · v3.8.0</title>
+  <link rel="stylesheet" href="style.css?v=20260905-v3.8">
 </head>
 <body>
   <div id="app">
@@ -34,15 +34,10 @@
           <span class="nav-icon">📈</span>
           <span class="nav-label">数据分析</span>
         </a>
-        <!-- 小福馨专属：小时级日程模块 默认隐藏，由 App.init 根据 currentUser 切换 -->
-        <a class="nav-item" id="hourlyNavItem" data-view="hourly" title="小时级日程（小福馨）" style="display:none">
-          <span class="nav-icon">⏰</span>
-          <span class="nav-label">日程（小时）</span>
-        </a>
       </nav>
 
       <div class="sidebar-section project-list-section">
-        <p class="sidebar-section-title">工作任务</p>
+        <p class="sidebar-section-title">工作任务<button class="btn-mini-edit" id="editProjectsBtn" title="编辑项目名称和颜色">✏️</button></p>
         <div class="project-filters" id="projectFilters"></div>
       </div>
 
@@ -94,17 +89,17 @@
 
   <!-- Supabase SDK（多人同步 PostgreSQL + Realtime） -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="app.js?v=20261012-v301"></script>
+  <script src="app.js?v=20260905-v3.8"></script>
 
   <!-- 版本号 chip：右下角小浮窗，便于对照"现在跑的是哪个版本" -->
   <div id="versionChip" title="当前版本" style="
     position: fixed; right: 10px; bottom: 10px; z-index: 50;
     padding: 4px 10px; font-size: 11px; font-family: -apple-system, BlinkMacSystemFont, monospace;
-    background: rgba(28,28,30,0.86); color: #fff; border-radius: 999px;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.18); cursor: pointer; user-select: none;
+    background: #E8929F; color: #fff; border-radius: 999px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.12); cursor: pointer; user-select: none;
     display: none;
   ">
-    v3.0.1
+    v3.8.0
   </div>
   <script>
     // 显示版本号 chip（页面所有 JS 执行完毕后）

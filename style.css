@@ -7,6 +7,7 @@
 :root {
   /* 项目标识色 */
   --color-project-a: #E8929F;      /* 玫瑰粉 */
+  --color-project-a-deep: #D97B8B;     /* 玫瑰粉加深（hover / toast） */
   --color-incubate: #7EC4A8;           /* 薄荷绿 */
   --color-book: #E5C088;               /* 琥珀金 */
   --color-schedule-accent: #88B4D4;       /* 天空蓝 */
@@ -123,10 +124,6 @@ ul, ol { list-style: none; }
 .nav-item.active { background: var(--color-project-a); color: var(--text-inverse); }
 .nav-item.active .nav-badge { background: rgba(255,255,255,0.3); color: var(--text-inverse); }
 
-/* 非 schedule 视图时，隐藏侧边栏的业务项目+个人日程分组，避免干扰 */
-body.view-mode-extra .sidebar-section.project-list-section,
-body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
-
 .nav-icon { font-size: 16px; width: 20px; text-align: center; flex-shrink: 0; }
 .nav-label { flex: 1; }
 
@@ -166,6 +163,29 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
   border-radius: 2px;
   background: var(--color-primary);
 }
+
+/* 侧边栏区块标题旁的小编辑按钮（如「工作任务 ✏️」） */
+.btn-mini-edit {
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+  font-family: inherit;
+}
+.btn-mini-edit:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
 .sidebar-section:nth-of-type(2) .sidebar-section-title::before { background: #88B4D4; }
 
 .project-filter-item {
@@ -182,6 +202,22 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 
 .project-filter-item:hover { background: var(--bg-hover); }
 .project-filter-item.active { background: var(--bg-hover); color: var(--text-primary); font-weight: 600; }
+
+/* 侧边栏日程窗口目录（v3.7.0 新增）：name/count 布局 + 选中玫瑰粉 */
+.project-filter-item .sf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-filter-item .sf-count { margin-left: auto; }
+
+/* 「新建日程窗口」弹窗里的窗口列表 */
+.win-list { display: flex; flex-direction: column; gap: 6px; }
+.win-list-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border-radius: var(--radius-sm);
+  background: var(--bg-secondary, #f7f7f7); font-size: 13px;
+}
+.win-list-row .win-color { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.win-list-row .win-name { font-weight: 500; }
+.win-list-row .win-user { font-size: 11px; color: var(--text-tertiary); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.win-list-row .btn-sm { padding: 3px 8px; font-size: 11px; }
 
 .project-color-dot {
   width: 10px;
@@ -280,7 +316,7 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 }
 
 .tab:hover { background: var(--bg-hover); }
-.tab.active { background: var(--text-primary); color: var(--text-inverse); }
+.tab.active { background: var(--color-project-a); color: var(--text-inverse); }
 
 .tab-dot {
   width: 8px;
@@ -288,6 +324,46 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
   border-radius: 50%;
   flex-shrink: 0;
 }
+
+/* 顶部菜单 tab 内的删除按钮（v3.7.0:日程窗口可删除） */
+.tab { position: relative; padding-right: 26px; }
+.tab .tab-remove {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(0,0,0,0.06);
+  color: rgba(0,0,0,0.55);
+  font-size: 14px;
+  line-height: 1;
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+.tab:hover .tab-remove { display: flex; }
+.tab .tab-remove:hover { background: rgba(0,0,0,0.18); color: #fff; }
+/* 在 active 状态下用反色更明显 */
+.tab.active .tab-remove { background: rgba(255,255,255,0.25); color: #fff; }
+.tab.active .tab-remove:hover { background: rgba(255,255,255,0.42); color: #fff; }
+
+/* 顶部菜单右侧：「+ 新建日程窗口」按钮 */
+.tab-add-window {
+  padding: 7px 14px;
+  margin-left: 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  background: #FFF1F3;
+  color: var(--color-project-a);
+  border: 1px dashed var(--color-project-a);
+  white-space: nowrap;
+  flex-shrink: 0;
+  align-self: center;
+}
+.tab-add-window:hover { background: #FFE4E9; border-style: solid; }
 
 .topbar-actions { display: flex; gap: 8px; flex-shrink: 0; align-items: center; }
 
@@ -335,8 +411,8 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
   white-space: nowrap;
 }
 
-.btn-primary { background: var(--text-primary); color: var(--text-inverse); }
-.btn-primary:hover { opacity: 0.85; }
+.btn-primary { background: var(--color-project-a); color: var(--text-inverse); }
+.btn-primary:hover { background: var(--color-project-a-deep); }
 
 .btn-ghost { background: transparent; color: var(--text-secondary); border: 1px solid var(--border-color); }
 .btn-ghost:hover { background: var(--bg-hover); color: var(--text-primary); }
@@ -854,7 +930,7 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 }
 
 .filter-chip:hover { border-color: var(--text-tertiary); }
-.filter-chip.active { background: var(--text-primary); color: var(--text-inverse); border-color: var(--text-primary); }
+.filter-chip.active { background: var(--color-project-a); color: var(--text-inverse); border-color: var(--color-project-a); }
 
 /* ============================================
    日历视图 - 周视图
@@ -1490,7 +1566,7 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 }
 
 .toast {
-  background: var(--text-primary);
+  background: var(--color-project-a-deep);
   color: var(--text-inverse);
   padding: 12px 18px;
   border-radius: var(--radius-md);
@@ -1720,6 +1796,61 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 .review-section { margin-bottom: 14px; }
 .review-section-title { font-size: 12px; font-weight: 600; color: var(--text-tertiary); margin-bottom: 6px; }
 .review-section-content { font-size: 13px; color: var(--text-secondary); line-height: 1.7; }
+
+/* ---- 工作日报 ---- */
+.daily-report-member {
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  background: var(--bg-card);
+}
+.daily-report-member:last-child { margin-bottom: 0; }
+.daily-report-member-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-light);
+}
+.daily-report-avatar { font-size: 16px; }
+.daily-report-name { font-weight: 600; font-size: 14px; color: var(--text-primary); }
+.daily-report-role { font-size: 12px; color: var(--text-tertiary); }
+.daily-report-count {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-project-a);
+  background: var(--bg-tag);
+  padding: 2px 10px;
+  border-radius: var(--radius-full);
+}
+.daily-report-day {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 5px 0;
+}
+.daily-report-date {
+  flex-shrink: 0;
+  width: 64px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding-top: 2px;
+}
+.daily-report-items { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.daily-report-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.daily-report-check { flex-shrink: 0; font-size: 12px; }
+.daily-report-task { color: var(--text-primary); }
+.daily-report-ep { color: var(--text-tertiary); font-size: 12px; }
 
 /* ============================================
    空状态
@@ -1952,8 +2083,11 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
    - 变量定义在 .xfx-hy-root 上，避免污染 :root
    ============================================ */
 
-.xfx-hy-view,
-.xfx-hy-root {
+/* 变量作用域同时覆盖「根视图 .xfx-hy-root」和「弹窗 .xfx-hy-mask」：
+   弹窗是挂到 document.body 上的，脱离 .xfx-hy-root，若只在 .xfx-hy-root 上定义变量，
+   弹窗里 var(--xfx-bg-card) 等会取不到值 → 背景透明、字看不清。 */
+.xfx-hy-root,
+.xfx-hy-mask {
   /* 本模块专用变量 */
   --xfx-bg-page: #FAFAF8;
   --xfx-bg-card: #FFFFFF;
@@ -2057,8 +2191,8 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
   color: inherit;
   font-family: inherit;
 }
-.xfx-hy-btn.xfx-hy-btn-primary { background: var(--xfx-text-1); color: var(--xfx-inverse); }
-.xfx-hy-btn.xfx-hy-btn-primary:hover { background: #000; }
+.xfx-hy-btn.xfx-hy-btn-primary { background: var(--color-project-a); color: var(--xfx-inverse); }
+.xfx-hy-btn.xfx-hy-btn-primary:hover { background: var(--color-project-a-deep); }
 .xfx-hy-btn.xfx-hy-btn-ghost { background: var(--xfx-bg-card); color: var(--xfx-text-1); border-color: var(--xfx-border); }
 .xfx-hy-btn.xfx-hy-btn-ghost:hover { background: var(--xfx-bg-soft); }
 .xfx-hy-btn.xfx-hy-btn-danger { background: var(--xfx-conflict); color: var(--xfx-inverse); }
@@ -2204,7 +2338,7 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 }
 .xfx-hy-tl-grid {
   position: relative;
-  padding: 12px 24px 32px;
+  padding: 0 24px 32px;
 }
 
 .xfx-hy-hour-row {
@@ -2245,10 +2379,25 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
   margin-top: -10px;
 }
 
+/* 加班时段（19–23）视觉区分：背景略深 + 标签字色淡化 */
+.xfx-hy-hour-row-eod {
+  background: linear-gradient(180deg, rgba(229, 192, 136, 0.04) 0%, rgba(229, 192, 136, 0.08) 100%);
+}
+.xfx-hy-hour-row-eod .xfx-hy-hour-label {
+  color: #B49A6E;
+  font-weight: 400;
+}
+.xfx-hy-hour-row-eod .xfx-hy-hour-cell {
+  border-left-color: rgba(229, 192, 136, 0.18);
+}
+.xfx-hy-hour-row-eod .xfx-hy-hour-cell.drop-hover {
+  background: rgba(229, 192, 136, 0.18);
+}
+
 /* 时间块 */
 .xfx-hy-tb {
   position: absolute;
-  left: calc(var(--xfx-hour-label-w) + 8px);
+  left: calc(var(--xfx-hour-label-w) + 24px);
   right: 24px;
   background: var(--xfx-bg-card);
   border: 1px solid var(--xfx-accent-deep);
@@ -2303,6 +2452,102 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
   75% { transform: translateX(-2px); }
   100% { transform: translateX(0); }
 }
+
+/* 日 / 周视图切换 */
+.xfx-hy-view-toggle {
+  display: flex;
+  border: 1px solid var(--xfx-border);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-right: 6px;
+}
+.xfx-hy-view-toggle button {
+  border: none;
+  background: var(--xfx-bg-card);
+  color: var(--xfx-text-2);
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.xfx-hy-view-toggle button + button { border-left: 1px solid var(--xfx-border-light); }
+.xfx-hy-view-toggle button.on {
+  background: var(--xfx-accent);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+/* 周视图 */
+.xfx-hy-wk-head {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--xfx-border);
+  background: var(--xfx-bg-card);
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+.xfx-hy-wk-day {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 8px 0;
+  border-left: 1px solid var(--xfx-border-light);
+}
+.xfx-hy-wk-day.is-today { background: var(--xfx-bg-soft); }
+.xfx-hy-wk-dow { font-size: 11px; color: var(--xfx-text-3); }
+.xfx-hy-wk-date { font-size: 13px; font-weight: 600; color: var(--xfx-text-1); font-variant-numeric: tabular-nums; }
+.xfx-hy-wk-day.is-today .xfx-hy-wk-dow,
+.xfx-hy-wk-day.is-today .xfx-hy-wk-date { color: var(--xfx-accent); }
+.xfx-hy-wk-body { display: flex; position: relative; }
+.xfx-hy-wk-labels { width: var(--xfx-hour-label-w); flex-shrink: 0; }
+.xfx-hy-wk-labels div {
+  height: var(--xfx-hour-h);
+  font-size: 11px; color: var(--xfx-text-3);
+  padding-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.xfx-hy-wk-cols { flex: 1; display: flex; }
+.xfx-hy-wk-col {
+  flex: 1;
+  position: relative;
+  border-left: 1px solid var(--xfx-border-light);
+  display: flex;
+  flex-direction: column;
+}
+.xfx-hy-wk-col:last-child { border-right: 1px solid var(--xfx-border-light); }
+.xfx-hy-wk-col.is-today { background: rgba(136, 180, 212, 0.06); }
+.xfx-hy-wk-col .xfx-hy-hour-cell {
+  flex: none;
+  height: var(--xfx-hour-h);
+  border-left: none;
+  border-bottom: 1px solid var(--xfx-border-light);
+}
+.xfx-hy-wk-col .xfx-hy-hour-cell:last-child { border-bottom: 1px dashed var(--xfx-border); }
+.xfx-hy-tb-mini {
+  padding: 3px 6px;
+  gap: 1px;
+  border-radius: 6px;
+  border-left-width: 3px;
+  left: 3px;
+  right: 3px;
+}
+.xfx-hy-tb-mini .xfx-hy-tb-name { font-size: 11px; line-height: 1.25; }
+.xfx-hy-tb-mini .xfx-hy-tb-time { font-size: 10px; }
+
+/* 导入弹窗：已完成任务置灰 */
+.xfx-hy-imp-task-done {
+  opacity: 0.55;
+  cursor: default;
+  background: var(--xfx-bg-soft);
+}
+.xfx-hy-imp-task-done .xfx-hy-imp-task-name { text-decoration: line-through; }
+
+/* 容器移除按钮 */
+.xfx-hy-btn-remove { color: var(--xfx-conflict); }
+.xfx-hy-btn-remove:hover { border-color: var(--xfx-conflict); }
 
 /* 弹窗 */
 .xfx-hy-mask {
@@ -2528,9 +2773,9 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 }
 .xfx-hy-imp-tab:hover { border-color: var(--xfx-accent-deep); }
 .xfx-hy-imp-tab.xfx-hy-imp-tab-on {
-  background: var(--xfx-text-1);
+  background: var(--color-project-a);
   color: var(--xfx-inverse);
-  border-color: var(--xfx-text-1);
+  border-color: var(--color-project-a);
 }
 .xfx-hy-imp-dot {
   width: 8px; height: 8px;
@@ -2666,8 +2911,8 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
 .member-edit-list { margin-bottom: 14px; }
 .member-edit-row {
   display: grid;
-  grid-template-columns: 56px 60px 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: 50px 60px 1fr 1fr 46px;
+  gap: 8px;
   align-items: center;
   padding: 8px 0;
   border-bottom: 1px solid var(--border-light);
@@ -2705,6 +2950,17 @@ body.view-mode-extra .sidebar-section.calendar-list-section { display: none; }
   outline: none;
   border-color: var(--color-schedule-accent, #88B4D4);
   box-shadow: 0 0 0 3px rgba(136,180,212,0.18);
+}
+.member-edit-del {
+  padding: 4px 8px;
+  font-size: 11px;
+  align-self: center;
+  white-space: nowrap;
+  text-align: center;
+}
+.member-edit-add {
+  margin-bottom: 12px;
+  align-self: flex-start;
 }
 .member-edit-presets {
   display: flex;

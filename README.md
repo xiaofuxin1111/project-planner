@@ -47,16 +47,30 @@ python3 -m http.server 8080
 CREATE TABLE IF NOT EXISTS public.workbench (
   id TEXT PRIMARY KEY,
   data JSONB NOT NULL,
+  team_code TEXT,
   updated_at TIMESTAMPTZ DEFAULT now(),
   updated_by TEXT,
   client_id TEXT
 );
 ALTER TABLE public.workbench ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "workbench_all" ON public.workbench
-  FOR ALL TO anon, authenticated
-  USING (true) WITH CHECK (true);
-GRANT ALL ON public.workbench TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.workbench TO anon, authenticated;
+-- 只有携带正确 x-team-code 请求头（团队邀请码）的请求才能读写
+CREATE POLICY "workbench_select" ON public.workbench
+  FOR SELECT TO anon, authenticated
+  USING (team_code IS NOT NULL AND team_code = current_setting('request.headers', true)::json->>'x-team-code');
+CREATE POLICY "workbench_insert" ON public.workbench
+  FOR INSERT TO anon, authenticated
+  WITH CHECK (team_code IS NOT NULL AND team_code = current_setting('request.headers', true)::json->>'x-team-code');
+CREATE POLICY "workbench_update" ON public.workbench
+  FOR UPDATE TO anon, authenticated
+  USING (team_code IS NOT NULL AND team_code = current_setting('request.headers', true)::json->>'x-team-code')
+  WITH CHECK (team_code IS NOT NULL AND team_code = current_setting('request.headers', true)::json->>'x-team-code');
+CREATE POLICY "workbench_delete" ON public.workbench
+  FOR DELETE TO anon, authenticated
+  USING (team_code IS NOT NULL AND team_code = current_setting('request.headers', true)::json->>'x-team-code');
 ```
+
+> 若你之前已经用旧版建过表，请执行仓库里的 `supabase-rls-fix.sql` 完成权限加固。
 
 3. 把项目的 **URL** 和 **anon key**（Project Settings → API）粘贴到配置弹窗，保存即连
 
