@@ -2537,24 +2537,23 @@ ul, ol { list-style: none; }
 .xfx-hy-tb-mini .xfx-hy-tb-name { font-size: 11px; line-height: 1.25; }
 .xfx-hy-tb-mini .xfx-hy-tb-time { font-size: 10px; font-variant-numeric: tabular-nums; }
 
-/* ---- 周视图 mini 任务块：项目归属行 + 项目色左边条 ---- */
+/* ---- 周视图 mini 任务块：项目归属行 + 项目色左边条 ----
+   v3.8.2：项目行文字统一深灰（密集界面彩色字看不清），项目区分只靠左侧色条 */
 .xfx-hy-tb-proj {
   font-size: 10px;
   font-weight: 600;
+  color: #5C5750;
   line-height: 1.2;
   letter-spacing: 0.3px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.xfx-hy-tb-proj[data-color="1"] { color: var(--xfx-accent-deep); }
-.xfx-hy-tb-proj[data-color="2"] { color: #C0697A; }
-.xfx-hy-tb-proj[data-color="3"] { color: #B08A4E; }
-.xfx-hy-tb-proj[data-color="indep"] { color: var(--xfx-indep-deep); }
-/* 左边条随项目换色（冲突块保持红色警示，不受影响） */
-.xfx-hy-tb-mini:not(.xfx-hy-tb-conflict)[data-color="2"] { border-left-color: #E8929F; }
-.xfx-hy-tb-mini:not(.xfx-hy-tb-conflict)[data-color="3"] { border-left-color: #E5C088; }
-.xfx-hy-tb-mini:not(.xfx-hy-tb-conflict)[data-color="indep"] { border-left-color: var(--xfx-indep); }
+/* 左边条随项目换色（冲突块保持红色警示，不受影响）
+   v3.8.2：整圈边框随项目同色，避免「蓝框+粉条」混搭 */
+.xfx-hy-tb-mini:not(.xfx-hy-tb-conflict)[data-color="2"] { border-color: #E8929F; }
+.xfx-hy-tb-mini:not(.xfx-hy-tb-conflict)[data-color="3"] { border-color: #E5C088; }
+.xfx-hy-tb-mini:not(.xfx-hy-tb-conflict)[data-color="indep"] { border-color: var(--xfx-indep); }
 
 
 /* 导入弹窗：已完成任务置灰 */

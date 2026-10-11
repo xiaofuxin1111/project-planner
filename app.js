@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.1';
+window.__APP_VERSION__ = 'v3.8.2';
 window.__APP_BUILD_DATE__ = '2026-10-12';
 
 /* ===== 配置常量 ===== */
@@ -4548,12 +4548,16 @@ const HourlySchedule = {
     if (name.startsWith('写书') || name.startsWith('书籍')) return '2';
     return '1';
   },
-  /* 周视图任务块的项目标识：归属容器 → 项目分组名 + 色号；独立任务无归属 */
+  /* 周视图任务块的项目标识：归属容器名「项目名-剧集名-任务名」→ 项目名 + 剧集名 + 色号；
+     两段式容器（无剧集）只显示项目名；独立任务无归属（v3.8.2：补剧集名，文字统一深灰） */
   _taskProjectLabel(t) {
     if (t.isIndependent || !t.containerId) return { label: '独立', color: 'indep' };
     const c = this.state.containers.find(x => x.id === t.containerId);
     if (!c) return { label: '独立', color: 'indep' };
-    return { label: this.groupKey(c.name).replace(' ', ''), color: this.colorKey(c.name) };
+    const parts = c.name.split('-').map(s => s.trim()).filter(Boolean);
+    const projName = this.groupKey(c.name).replace(' ', '');
+    const epName = parts.length >= 3 ? parts[1] : '';
+    return { label: epName ? `${projName} · ${epName}` : projName, color: this.colorKey(c.name) };
   },
   calcConflicts(date) {
     const tasks = this.state.scheduledTasks.filter(t => t.date === date);
@@ -4851,8 +4855,9 @@ const HourlySchedule = {
         if (t.isIndependent) cls.push('xfx-hy-tb-indep');
         if (t.status === 'done') cls.push('xfx-hy-tb-done');
         if (conflicts.has(t.id)) cls.push('xfx-hy-tb-conflict');
-        // 项目归属：容器 → 项目分组名（小福馨IP / 孵化博主 / 写书）；独立任务无归属
+        // 项目归属：容器 →「项目名 · 剧集名」（v3.8.2：加【】括号区分，文字深灰非彩色）
         const proj = this._taskProjectLabel(t);
+        const projLabel = `【${proj.label}】`;
         const timeLabel = `${String(t.startHour).padStart(2, '0')}:00–${String(t.endHour).padStart(2, '0')}:00`;
         const compact = height < 44; // 高度不足时省略项目行（左侧项目色条仍可辨识）
         return `
@@ -4860,9 +4865,9 @@ const HourlySchedule = {
                style="top:${top + 1}px; height:${height}px"
                onclick="HourlySchedule.onTaskClick(event, '${t.id}')"
                title="${this.dateLabelShort(ds)} · ${this.escapeHtml(proj.label)} · ${this.escapeHtml(t.name)} · ${timeLabel} · 点击编辑">
-            ${compact ? '' : `<div class="xfx-hy-tb-proj" data-color="${proj.color}">${this.escapeHtml(proj.label)}</div>`}
+            ${compact ? '' : `<div class="xfx-hy-tb-proj">${this.escapeHtml(projLabel)}</div>`}
             <div class="xfx-hy-tb-name">${this.escapeHtml(t.name)}</div>
-            <div class="xfx-hy-tb-time">${compact ? `${this.escapeHtml(proj.label)} · ` : ''}${timeLabel}</div>
+            <div class="xfx-hy-tb-time">${timeLabel}</div>
           </div>`;
       }).join('');
       return `<div class="xfx-hy-wk-col ${ds === today ? 'is-today' : ''}" data-date="${ds}">${cells}${blocks}</div>`;
