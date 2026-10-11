@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.2';
+window.__APP_VERSION__ = 'v3.8.3';
 window.__APP_BUILD_DATE__ = '2026-10-12';
 
 /* ===== 配置常量 ===== */
@@ -4417,6 +4417,9 @@ const HourlySchedule = {
   HOUR_END: 23, // 时间线最末小时格（含 23 这一行 → 对应 23:00–24:00）
   EOD_HOUR: 19, // 下班参考时间；19–24 点仍允许排任务
   END_MAX: 24, // 弹窗 endHour 选项上限（含 24:00）
+  /* v3.8.3：周视图色块按「剧集」分配（同项目不同剧集不同色；同一剧集永远同色）。
+     紫 #A998C9 保留给独立任务，不进剧集调色板；超过 6 个剧集时按剧集名散列复用颜色 */
+  EPISODE_PALETTE: ['#88B4D4', '#E8A87C', '#7EC4A8', '#E5C088', '#E8929F', '#6FB3B8'],
 
   state: null,
   _root: null,
@@ -4441,6 +4444,7 @@ const HourlySchedule = {
     return {
       viewDate: '2026-08-30',
       viewMode: 'day',
+      episodeColors: {},
       containers: [
         { id: 'c1', name: '小福馨IP-部署项目-定选题', projectDeadline: '2026-08-31', totalHours: 10, status: 'partial', ownerUserId: 'u1', splitHours: [{ date: '2026-08-30', hours: [10, 11, 12] }] },
         { id: 'c2', name: '小福馨IP-部署项目-写脚本', projectDeadline: '2026-09-02', totalHours: 8, status: 'pending', ownerUserId: 'u1', splitHours: [] },
@@ -4548,16 +4552,42 @@ const HourlySchedule = {
     if (name.startsWith('写书') || name.startsWith('书籍')) return '2';
     return '1';
   },
-  /* 周视图任务块的项目标识：归属容器名「项目名-剧集名-任务名」→ 项目名 + 剧集名 + 色号；
-     两段式容器（无剧集）只显示项目名；独立任务无归属（v3.8.2：补剧集名，文字统一深灰） */
+  /* 周视图任务块的项目标识：容器名「项目名-剧集名-任务名」→ 项目名 + 剧集名 + 剧集专属色；
+     两段式容器（无剧集）只显示项目名；独立任务无归属（v3.8.3：色块按剧集分配） */
+  _projAndEpisode(containerName) {
+    const parts = containerName.split('-').map(s => s.trim()).filter(Boolean);
+    const projName = this.groupKey(containerName).replace(' ', '');
+    const epName = parts.length >= 3 ? parts[1] : '';
+    return { projName, epName, label: epName ? `${projName} · ${epName}` : projName };
+  },
+  _episodeColorOf(label) {
+    const map = this.state.episodeColors || {};
+    if (map[label]) return map[label];
+    let h = 0; for (const ch of label) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return this.EPISODE_PALETTE[h % this.EPISODE_PALETTE.length];
+  },
+  _ensureEpisodeColors() {
+    const map = this.state.episodeColors = this.state.episodeColors || {};
+    const used = new Set(Object.values(map));
+    let changed = false;
+    for (const c of this.state.containers) {
+      const label = this._projAndEpisode(c.name).label;
+      if (!label || map[label]) continue;
+      let color = this.EPISODE_PALETTE.find(col => !used.has(col));
+      if (!color) { // 剧集数超过调色板：按剧集名散列稳定复用
+        let h = 0; for (const ch of label) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+        color = this.EPISODE_PALETTE[h % this.EPISODE_PALETTE.length];
+      }
+      map[label] = color; used.add(color); changed = true;
+    }
+    if (changed) { try { localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.state)); } catch (e) {} }
+  },
   _taskProjectLabel(t) {
     if (t.isIndependent || !t.containerId) return { label: '独立', color: 'indep' };
     const c = this.state.containers.find(x => x.id === t.containerId);
     if (!c) return { label: '独立', color: 'indep' };
-    const parts = c.name.split('-').map(s => s.trim()).filter(Boolean);
-    const projName = this.groupKey(c.name).replace(' ', '');
-    const epName = parts.length >= 3 ? parts[1] : '';
-    return { label: epName ? `${projName} · ${epName}` : projName, color: this.colorKey(c.name) };
+    const label = this._projAndEpisode(c.name).label;
+    return { label, color: this._episodeColorOf(label) };
   },
   calcConflicts(date) {
     const tasks = this.state.scheduledTasks.filter(t => t.date === date);
@@ -4809,6 +4839,7 @@ const HourlySchedule = {
   /* ---------- 周视图渲染 ---------- */
   _renderWeekTimeline() {
     if (!this._root) return;
+    this._ensureEpisodeColors(); // v3.8.3：剧集色映射（新剧集自动分配未占用的颜色并持久化）
     const grid = this._root.querySelector('#xfxHyTlGrid');
     const date = this.state.viewDate;
     const d = this.parseDate(date);
@@ -4855,14 +4886,16 @@ const HourlySchedule = {
         if (t.isIndependent) cls.push('xfx-hy-tb-indep');
         if (t.status === 'done') cls.push('xfx-hy-tb-done');
         if (conflicts.has(t.id)) cls.push('xfx-hy-tb-conflict');
-        // 项目归属：容器 →「项目名 · 剧集名」（v3.8.2：加【】括号区分，文字深灰非彩色）
+        // 项目归属：容器 →「项目名 · 剧集名」（v3.8.3：边框色按剧集分配；文字统一深灰）
         const proj = this._taskProjectLabel(t);
         const projLabel = `【${proj.label}】`;
         const timeLabel = `${String(t.startHour).padStart(2, '0')}:00–${String(t.endHour).padStart(2, '0')}:00`;
-        const compact = height < 44; // 高度不足时省略项目行（左侧项目色条仍可辨识）
+        const compact = height < 44; // 高度不足时省略项目行（左侧色条仍可辨识）
+        // 冲突块保持红色警示、独立任务保持紫色，其余用剧集专属色
+        const borderColor = (proj.color !== 'indep' && !conflicts.has(t.id)) ? proj.color : '';
         return `
-          <div class="${cls.join(' ')}" data-color="${proj.color}"
-               style="top:${top + 1}px; height:${height}px"
+          <div class="${cls.join(' ')}"
+               style="top:${top + 1}px; height:${height}px${borderColor ? `; border-color:${borderColor}` : ''}"
                onclick="HourlySchedule.onTaskClick(event, '${t.id}')"
                title="${this.dateLabelShort(ds)} · ${this.escapeHtml(proj.label)} · ${this.escapeHtml(t.name)} · ${timeLabel} · 点击编辑">
             ${compact ? '' : `<div class="xfx-hy-tb-proj">${this.escapeHtml(projLabel)}</div>`}

@@ -2549,11 +2549,8 @@ ul, ol { list-style: none; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* 左边条随项目换色（冲突块保持红色警示，不受影响）
-   v3.8.2：整圈边框随项目同色，避免「蓝框+粉条」混搭 */
-.xfx-hy-tb-mini:not(.xfx-hy-tb-conflict)[data-color="2"] { border-color: #E8929F; }
-.xfx-hy-tb-mini:not(.xfx-hy-tb-conflict)[data-color="3"] { border-color: #E5C088; }
-.xfx-hy-tb-mini:not(.xfx-hy-tb-conflict)[data-color="indep"] { border-color: var(--xfx-indep); }
+/* v3.8.3：周视图任务块边框色改由 app.js 按剧集内联注入（EPISODE_PALETTE），
+   冲突红 / 独立紫仍走 class 样式，此处不再需要按项目分色的规则 */
 
 
 /* 导入弹窗：已完成任务置灰 */
