@@ -3204,6 +3204,13 @@ ul, ol { list-style: none; }
 .xfx-ips-item.st-todo    .xfx-ips-item-dot    { background: #9B9BA0; }
 .xfx-ips-item.st-editing .xfx-ips-item-dot    { background: var(--color-info); }
 .xfx-ips-item.st-editing .xfx-ips-item-status { color: #1565C0; background: #E3F2FD; }
+/* 缺封面：阻塞态，用红色 + 虚框强调，提示需要有人补物料 */
+.xfx-ips-item.st-nocover .xfx-ips-item-dot    { background: var(--color-conflict); }
+.xfx-ips-item.st-nocover .xfx-ips-item-status {
+  color: #C62828;
+  background: #FFEBEE;
+  border: 1px solid #EF9A9A;
+}
 .xfx-ips-item.st-ready   .xfx-ips-item-dot    { background: var(--color-cascade); }
 .xfx-ips-item.st-ready   .xfx-ips-item-status { color: #E65100; background: #FFF3E0; }
 .xfx-ips-item.st-done    .xfx-ips-item-dot    { background: var(--color-success); }

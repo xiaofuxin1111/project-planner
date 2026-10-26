@@ -3,8 +3,8 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.5';
-window.__APP_BUILD_DATE__ = '2026-10-26';
+window.__APP_VERSION__ = 'v3.8.6';
+window.__APP_BUILD_DATE__ = '2026-10-27';
 
 /* ===== 配置常量 ===== */
 
@@ -1609,6 +1609,7 @@ const IpScheduleBoard = {
   STATUS_LIST: [
     { key: 'todo',    label: '待拍摄' },
     { key: 'editing', label: '剪辑中' },
+    { key: 'nocover', label: '缺封面' },
     { key: 'ready',   label: '待发布' },
     { key: 'done',    label: '已发布' },
   ],
