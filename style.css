@@ -2991,4 +2991,270 @@ ul, ol { list-style: none; }
   padding: 0 10px;
 }
 
+/* ============================================================
+   小福馨IP · 视频发布排期表（v3.8.5）
+   ============================================================ */
+.xfx-ips-panel {
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 12px 14px 14px;
+  margin-bottom: 12px;
+}
+
+/* ---- 标题栏 + 月份导航 ---- */
+.xfx-ips-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.xfx-ips-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 0;
+}
+.xfx-ips-hint {
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  margin-left: 2px;
+}
+.xfx-ips-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.xfx-ips-month {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 88px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.xfx-ips-nav-btn,
+.xfx-ips-today-btn {
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 4px 9px;
+  transition: all 0.15s;
+}
+.xfx-ips-nav-btn:hover,
+.xfx-ips-today-btn:hover {
+  border-color: var(--color-project-a);
+  color: var(--color-project-a-deep);
+  background: var(--bg-hover);
+}
+.xfx-ips-today-btn { font-size: 12px; }
+
+/* ---- 星期表头 + 日期网格（同一个 grid 容器，保证 7 列对齐） ---- */
+.xfx-ips-body {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--border-light);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.xfx-ips-week-cell {
+  background: var(--bg-tag);
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 5px 0;
+}
+.xfx-ips-week-cell.weekend { color: var(--color-project-a-deep); }
+
+/* ---- 日期格子 ---- */
+.xfx-ips-cell {
+  background: var(--bg-card);
+  min-height: 104px;
+  padding: 5px 6px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.xfx-ips-cell.other-month {
+  background: #FCFCFB;
+}
+.xfx-ips-cell.other-month .xfx-ips-daynum { color: #C9C6C1; }
+.xfx-ips-cell.today {
+  box-shadow: inset 0 0 0 2px var(--color-project-a);
+}
+.xfx-ips-cell-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 18px;
+}
+.xfx-ips-daynum {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.xfx-ips-today-tag {
+  font-size: 10px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--color-project-a);
+  border-radius: 999px;
+  padding: 1px 5px;
+  line-height: 1.4;
+}
+.xfx-ips-add {
+  margin-left: auto;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: all 0.15s;
+}
+.xfx-ips-cell:hover .xfx-ips-add { opacity: 1; }
+.xfx-ips-add:hover {
+  background: var(--color-project-a);
+  color: #fff;
+}
+
+/* ---- 格子内的排期条目 ---- */
+.xfx-ips-items {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+}
+.xfx-ips-empty {
+  font-size: 11px;
+  color: #C9C6C1;
+  padding: 2px 0;
+}
+.xfx-ips-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tag);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.xfx-ips-item:hover { background: var(--bg-hover); }
+.xfx-ips-item-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #9B9BA0;
+}
+.xfx-ips-item-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xfx-ips-item-status {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 4px;
+  border-radius: 3px;
+  color: #6B6B70;
+  background: #EFEDE9;
+}
+.xfx-ips-item-del {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 1px;
+  cursor: pointer;
+  opacity: 0;
+  border-radius: 2px;
+}
+.xfx-ips-item:hover .xfx-ips-item-del { opacity: 1; }
+.xfx-ips-item-del:hover { color: var(--color-conflict); }
+
+/* 四种状态的配色：待拍摄 / 剪辑中 / 待发布 / 已发布 */
+.xfx-ips-item.st-todo    .xfx-ips-item-dot    { background: #9B9BA0; }
+.xfx-ips-item.st-editing .xfx-ips-item-dot    { background: var(--color-info); }
+.xfx-ips-item.st-editing .xfx-ips-item-status { color: #1565C0; background: #E3F2FD; }
+.xfx-ips-item.st-ready   .xfx-ips-item-dot    { background: var(--color-cascade); }
+.xfx-ips-item.st-ready   .xfx-ips-item-status { color: #E65100; background: #FFF3E0; }
+.xfx-ips-item.st-done    .xfx-ips-item-dot    { background: var(--color-success); }
+.xfx-ips-item.st-done    .xfx-ips-item-status { color: #2E7D32; background: #E8F5E9; }
+
+/* ---- 格子内的内联编辑表单 ---- */
+.xfx-ips-form {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--color-project-a);
+}
+.xfx-ips-input,
+.xfx-ips-select {
+  width: 100%;
+  min-width: 0;
+  font-size: 11px;
+  padding: 3px 5px;
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-family: inherit;
+  box-sizing: border-box;
+}
+.xfx-ips-input:focus,
+.xfx-ips-select:focus {
+  outline: none;
+  border-color: var(--color-project-a);
+}
+.xfx-ips-form > .xfx-ips-btn {
+  align-self: flex-end;
+  display: inline-block;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 3px;
+}
+.xfx-ips-btn.ok { color: var(--color-success); }
+.xfx-ips-btn.cancel { color: var(--text-tertiary); }
+.xfx-ips-btn:hover { opacity: 0.75; }
+
+/* ---- 窄屏：允许月历横向滚动，避免格子被压扁 ---- */
+@media (max-width: 900px) {
+  .xfx-ips-body { min-width: 620px; }
+  .xfx-ips-panel { overflow-x: auto; }
+}
+
 

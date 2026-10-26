@@ -3,8 +3,8 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.4';
-window.__APP_BUILD_DATE__ = '2026-10-18';
+window.__APP_VERSION__ = 'v3.8.5';
+window.__APP_BUILD_DATE__ = '2026-10-26';
 
 /* ===== 配置常量 ===== */
 
@@ -483,6 +483,12 @@ const CloudSync = {
     };
     const h = (typeof HourlySchedule !== 'undefined' && HourlySchedule.state) || null;
     if (h) rec['hourly:state'] = { containers: h.containers || [], scheduledTasks: h.scheduledTasks || [] };
+    // IP 视频发布排期：按月拆实体，冲突粒度控制在单月，不同月份互不覆盖
+    const ips = (typeof Store !== 'undefined' && Store.data && Store.data.ipSchedules) || {};
+    Object.keys(ips).forEach(ym => {
+      const m = ips[ym];
+      if (m && m.days && Object.keys(m.days).length > 0) rec['ipschedule:' + ym] = m;
+    });
     return rec;
   },
 
@@ -596,6 +602,19 @@ const CloudSync = {
       else if (rid.indexOf('task:') === 0) mergeArray(d.tasks, rid.slice(5), data, rid);
       else if (rid === 'cfg:main') remoteCfg = data;
       else if (rid === 'hourly:state') remoteHourly = data;
+      else if (rid.indexOf('ipschedule:') === 0) {
+        const ym = rid.slice(11);
+        d.ipSchedules = (d.ipSchedules && typeof d.ipSchedules === 'object') ? d.ipSchedules : {};
+        const local = d.ipSchedules[ym];
+        const remoteTs = data.updatedAt || '';
+        const localTs = (local && local.updatedAt) || '';
+        // 整月粒度的 last-writer-wins
+        if (remoteTs > localTs) {
+          d.ipSchedules[ym] = data;
+          snap[rid] = this._recStr(data);
+          note(data.updatedBy);
+        }
+      }
     });
 
     if (remoteCfg) {
@@ -735,6 +754,7 @@ const Store = {
         this.data = JSON.parse(raw);
         this.sortUsersAndProjects();
         this.ensureScheduleWindows();
+        this.ensureIpSchedules();
         if (this.applyProjectRenames()) this.saveLocal();
         return;
       }
@@ -759,6 +779,33 @@ const Store = {
       }));
     }
   },
+  /* ===== IP 视频发布排期表（按月存储，随 Store 一起云同步） =====
+     结构：data.ipSchedules = { 'YYYY-MM': { updatedAt, updatedBy, days: { 'YYYY-MM-DD': [item] } } }
+     每条 item = { id, name, status }                                          */
+  ensureIpSchedules() {
+    if (!this.data) return {};
+    if (!this.data.ipSchedules || typeof this.data.ipSchedules !== 'object') {
+      this.data.ipSchedules = {};
+    }
+    return this.data.ipSchedules;
+  },
+
+  // 取某个月的数据容器（不存在则惰性创建）
+  getIpScheduleMonth(ym) {
+    const all = this.ensureIpSchedules();
+    if (!all[ym] || typeof all[ym] !== 'object') all[ym] = { days: {} };
+    if (!all[ym].days || typeof all[ym].days !== 'object') all[ym].days = {};
+    return all[ym];
+  },
+
+  // 取某天的条目数组（只读，不惰性创建月份对象——否则月历首尾补位会产生大量空月份残留）
+  getIpScheduleDay(dateStr) {
+    const all = this.ensureIpSchedules();
+    const m = all[dateStr.slice(0, 7)];
+    if (!m || !m.days) return [];
+    return m.days[dateStr] || [];
+  },
+
   getScheduleWindows() {
     this.ensureScheduleWindows();
     return this.data.meta.scheduleWindows;
@@ -1228,6 +1275,7 @@ const Store = {
       tasks: [],
       currentUser: 'u1',
       cascadeHistory: [],
+      ipSchedules: {},
       meta: {
         scheduleWindows: [
           { id: 'win_u1', name: '小福馨日程', assignedUserId: 'u1', color: '#88B4D4', icon: '🌸', createdAt: new Date().toISOString() },
@@ -1547,6 +1595,280 @@ const Conflict = {
 };
 
 /* ===== 视图渲染层 ===== */
+/* ============================================================
+   小福馨IP · 视频发布排期表（v3.8.5 新增）
+   ------------------------------------------------------------
+   · 纯手动填写，不与剧集/任务/日程做任何联动
+   · 月历形态：行=周，列=周一~周日；每格 = 日期 + 若干条视频
+   · 每条视频 = 名称 + 状态（待拍摄 / 剪辑中 / 待发布 / 已发布）
+   · 数据存在 Store.data.ipSchedules，由 CloudSync 按
+     'ipschedule:YYYY-MM' 逐月同步，天然具备本地持久化与团队共享
+   · 同一天可排多条；不同月份互不覆盖（冲突粒度 = 单月）
+   ============================================================ */
+const IpScheduleBoard = {
+  STATUS_LIST: [
+    { key: 'todo',    label: '待拍摄' },
+    { key: 'editing', label: '剪辑中' },
+    { key: 'ready',   label: '待发布' },
+    { key: 'done',    label: '已发布' },
+  ],
+  WEEK_LABELS: ['周一', '周二', '周三', '周四', '周五', '周六', '周日'],
+
+  _viewYM: null,    // 当前查看月份 'YYYY-MM'；null = 跟随真实当月
+  _editing: null,   // { date: 'YYYY-MM-DD', id: null|string }，id=null 表示新增
+
+  /* ---------- 基础工具 ---------- */
+  pad2(n) { return String(n).padStart(2, '0'); },
+  dateStr(d) {
+    return d.getFullYear() + '-' + this.pad2(d.getMonth() + 1) + '-' + this.pad2(d.getDate());
+  },
+  todayStr() { return this.dateStr(new Date()); },
+  statusOf(key) {
+    return this.STATUS_LIST.find(s => s.key === key) || this.STATUS_LIST[0];
+  },
+  viewYM() {
+    return this._viewYM || this.todayStr().slice(0, 7);
+  },
+
+  // 排期表归属的业务线：小福馨IP（兼容项目被改名的情况，按 id 兜底）
+  isOwnerProject(project) {
+    return !!project && (project.id === 'p1' || project.name === '小福馨IP');
+  },
+
+  /* ---------- 月份切换 ---------- */
+  shiftMonth(delta) {
+    const parts = this.viewYM().split('-');
+    const base = new Date(Number(parts[0]), Number(parts[1]) - 1 + delta, 1);
+    this._viewYM = base.getFullYear() + '-' + this.pad2(base.getMonth() + 1);
+    this._editing = null;
+    Views.render();
+  },
+  resetMonth() {
+    this._viewYM = null;
+    this._editing = null;
+    Views.render();
+  },
+
+  /* ---------- 数据读写 ---------- */
+  // 落库：打时间戳 → 清理空日期/空月 → 走 Store.save() 触发云推送
+  _commit(dateStr) {
+    const ym = dateStr.slice(0, 7);
+    const m = Store.getIpScheduleMonth(ym);
+    Object.keys(m.days).forEach(d => {
+      if (!Array.isArray(m.days[d]) || m.days[d].length === 0) delete m.days[d];
+    });
+    const u = (typeof Store.getCurrentUser === 'function' && Store.getCurrentUser()) || {};
+    m.updatedAt = new Date().toISOString();
+    m.updatedBy = u.name || '未知';
+    // 整月清空后移除实体，避免云端残留空行、也让队友端同步删除
+    if (Object.keys(m.days).length === 0) {
+      const all = Store.ensureIpSchedules();
+      delete all[ym];
+    }
+    Store.save();
+  },
+
+  startEdit(dateStr, id) {
+    this._editing = { date: dateStr, id: id || null };
+    Views.render();
+  },
+  cancelEdit() {
+    this._editing = null;
+    Views.render();
+  },
+
+  commitEdit(dateStr, id, name, status) {
+    const nm = String(name || '').trim();
+    if (!nm) { this._editing = null; Views.render(); return; }
+    const m = Store.getIpScheduleMonth(dateStr.slice(0, 7));
+    if (!Array.isArray(m.days[dateStr])) m.days[dateStr] = [];
+    if (id) {
+      const exist = m.days[dateStr].find(x => x.id === id);
+      if (exist) { exist.name = nm; exist.status = status; }
+    } else {
+      m.days[dateStr].push({
+        id: 'ips_' + Utils.uid(),
+        name: nm,
+        status: status || 'todo',
+      });
+    }
+    this._editing = null;
+    this._commit(dateStr);
+    Views.render();
+  },
+
+  removeItem(dateStr, id) {
+    const m = Store.getIpScheduleMonth(dateStr.slice(0, 7));
+    const arr = Array.isArray(m.days[dateStr]) ? m.days[dateStr] : [];
+    m.days[dateStr] = arr.filter(x => x.id !== id);
+    this._editing = null;
+    this._commit(dateStr);
+    Views.render();
+  },
+
+  /* ---------- 渲染 ---------- */
+  // 生成该月的全部格子（含头尾补齐的上/下月日期，保证整周对齐）
+  buildMonthCells(ym) {
+    const parts = ym.split('-');
+    const y = Number(parts[0]), mo = Number(parts[1]);
+    const daysInMonth = new Date(y, mo, 0).getDate();
+    const lead = (new Date(y, mo - 1, 1).getDay() + 6) % 7;   // 周一为一周起始
+    const start = new Date(y, mo - 1, 1 - lead);
+    const total = Math.ceil((lead + daysInMonth) / 7) * 7;
+    const cells = [];
+    for (let i = 0; i < total; i++) {
+      cells.push(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+    }
+    return cells;
+  },
+
+  renderPanel() {
+    const ym = this.viewYM();
+    const parts = ym.split('-');
+    const today = this.todayStr();
+
+    const panel = Utils.el('div', { className: 'xfx-ips-panel' });
+
+    /* 标题 + 月份导航 */
+    const head = Utils.el('div', { className: 'xfx-ips-head' });
+    head.appendChild(Utils.el('div', { className: 'xfx-ips-title' }, [
+      Utils.el('span', { textContent: '🎬' }),
+      Utils.el('span', { textContent: '小福馨IP · 视频发布排期表' }),
+      Utils.el('span', {
+        className: 'xfx-ips-hint',
+        textContent: '· 手动填写，点格内「＋」排一条视频',
+      }),
+    ]));
+
+    const nav = Utils.el('div', { className: 'xfx-ips-nav' });
+    nav.appendChild(Utils.el('button', {
+      className: 'xfx-ips-nav-btn', textContent: '‹', title: '上个月',
+      onclick: () => this.shiftMonth(-1),
+    }));
+    nav.appendChild(Utils.el('span', {
+      className: 'xfx-ips-month',
+      textContent: parts[0] + ' 年 ' + Number(parts[1]) + ' 月',
+    }));
+    nav.appendChild(Utils.el('button', {
+      className: 'xfx-ips-nav-btn', textContent: '›', title: '下个月',
+      onclick: () => this.shiftMonth(1),
+    }));
+    nav.appendChild(Utils.el('button', {
+      className: 'xfx-ips-today-btn', textContent: '本月',
+      title: '回到本月',
+      onclick: () => this.resetMonth(),
+    }));
+    head.appendChild(nav);
+    panel.appendChild(head);
+
+    /* 星期表头 + 日期网格：放在同一个 7 列容器里，
+       保证表头与日期严格对齐（若分成两个容器，最后一行不满 7 格会错位） */
+    const body = Utils.el('div', { className: 'xfx-ips-body' });
+    this.WEEK_LABELS.forEach((w, i) => {
+      body.appendChild(Utils.el('div', {
+        className: 'xfx-ips-week-cell' + (i >= 5 ? ' weekend' : ''),
+        textContent: w,
+      }));
+    });
+    this.buildMonthCells(ym).forEach(d => body.appendChild(this.renderCell(d, ym, today)));
+    panel.appendChild(body);
+
+    return panel;
+  },
+
+  renderCell(d, ym, today) {
+    const ds = this.dateStr(d);
+    const cls = ['xfx-ips-cell'];
+    if (ds.slice(0, 7) !== ym) cls.push('other-month');
+    if (ds === today) cls.push('today');
+
+    const cell = Utils.el('div', { className: cls.join(' ') });
+
+    const chead = Utils.el('div', { className: 'xfx-ips-cell-head' });
+    chead.appendChild(Utils.el('span', { className: 'xfx-ips-daynum', textContent: String(d.getDate()) }));
+    if (ds === today) {
+      chead.appendChild(Utils.el('span', { className: 'xfx-ips-today-tag', textContent: '今天' }));
+    }
+    chead.appendChild(Utils.el('button', {
+      className: 'xfx-ips-add', textContent: '＋', title: '在这一天排一条视频',
+      onclick: (e) => { e.stopPropagation(); this.startEdit(ds, null); },
+    }));
+    cell.appendChild(chead);
+
+    const items = Store.getIpScheduleDay(ds);
+    const list = Utils.el('div', { className: 'xfx-ips-items' });
+    items.forEach(it => list.appendChild(this.renderItem(ds, it)));
+
+    const isAdding = this._editing && this._editing.date === ds && this._editing.id === null;
+    if (isAdding) list.appendChild(this.renderForm(ds, null));
+    if (items.length === 0 && !isAdding) {
+      list.appendChild(Utils.el('div', { className: 'xfx-ips-empty', textContent: '无排期' }));
+    }
+    cell.appendChild(list);
+    return cell;
+  },
+
+  renderItem(ds, it) {
+    const st = this.statusOf(it.status);
+    const ed = this._editing;
+    if (ed && ed.date === ds && ed.id === it.id) return this.renderForm(ds, it);
+
+    const row = Utils.el('div', {
+      className: 'xfx-ips-item st-' + st.key,
+      title: '点击编辑',
+      onclick: (e) => { e.stopPropagation(); this.startEdit(ds, it.id); },
+    });
+    row.appendChild(Utils.el('span', { className: 'xfx-ips-item-dot' }));
+    row.appendChild(Utils.el('span', { className: 'xfx-ips-item-name', textContent: it.name }));
+    row.appendChild(Utils.el('span', { className: 'xfx-ips-item-status', textContent: st.label }));
+    row.appendChild(Utils.el('button', {
+      className: 'xfx-ips-item-del', textContent: '×', title: '删除这条排期',
+      onclick: (e) => { e.stopPropagation(); this.removeItem(ds, it.id); },
+    }));
+    return row;
+  },
+
+  renderForm(ds, item) {
+    const st = this.statusOf(item ? item.status : 'todo');
+    const form = Utils.el('div', { className: 'xfx-ips-form' });
+
+    const input = Utils.el('input', {
+      className: 'xfx-ips-input', type: 'text', placeholder: '视频名称',
+      maxlength: '60',
+    });
+    input.value = item ? item.name : '';      // 显式赋值，规避 setAttribute 只写入 defaultValue
+
+    const sel = Utils.el('select', { className: 'xfx-ips-select' });
+    this.STATUS_LIST.forEach(s => sel.appendChild(Utils.el('option', { value: s.key, textContent: s.label })));
+    sel.value = st.key;
+
+    const commit = () => this.commitEdit(ds, item ? item.id : null, input.value, sel.value);
+    const onKey = (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); commit(); }
+      else if (e.key === 'Escape') { e.preventDefault(); this.cancelEdit(); }
+    };
+    input.addEventListener('keydown', onKey);
+    sel.addEventListener('keydown', onKey);
+
+    form.appendChild(input);
+    form.appendChild(sel);
+    form.appendChild(Utils.el('button', {
+      className: 'xfx-ips-btn ok', textContent: '✓', title: '保存',
+      onclick: (e) => { e.stopPropagation(); commit(); },
+    }));
+    form.appendChild(Utils.el('button', {
+      className: 'xfx-ips-btn cancel', textContent: '✕', title: '取消',
+      onclick: (e) => { e.stopPropagation(); this.cancelEdit(); },
+    }));
+
+    // 渲染入 DOM 后再聚焦；编辑已有条目时全选便于直接改写
+    setTimeout(() => {
+      try { input.focus(); if (item) input.select(); } catch (e) { /* ignore */ }
+    }, 0);
+    return form;
+  },
+};
+
 const Views = {
   currentView: 'hourly',  // schedule | hourly | gantt | analysis
   currentTab: 'p1',         // p1 | p2 | p3 | schedule_u1 | schedule_u2
@@ -1806,8 +2128,11 @@ const Views = {
     const episodes = Store.getEpisodes(projectId);
     const wrapper = Utils.el('div', { className: 'project-view' });
 
-    // 工作项默认负责人（按工作流聚合，先于 filter-bar 出现）
-    wrapper.appendChild(this.renderDefaultAssigneePanel(project));
+    // v3.8.5：取消「工作项默认负责人」面板，原位置改为 IP 视频发布排期表。
+    // 排期表是「小福馨IP」专属月历，其他业务线不显示。
+    if (IpScheduleBoard.isOwnerProject(project)) {
+      wrapper.appendChild(IpScheduleBoard.renderPanel());
+    }
 
     // 筛选栏（按剧集完结状态筛选，而非任务状态）
     const filterBar = Utils.el('div', { className: 'filter-bar' });
@@ -1938,12 +2263,12 @@ const Views = {
           CloudSync.pushNow();
           Utils.showToast(`剧集名称已更新为「${v}」`, 'success');
         }
-        App.render();
+        Views.render();
       };
       input.addEventListener('blur', () => setTimeout(save, 150));
       input.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') { ev.preventDefault(); save(); }
-        else if (ev.key === 'Escape') { ev.preventDefault(); saved = true; App.render(); }
+        else if (ev.key === 'Escape') { ev.preventDefault(); saved = true; Views.render(); }
       });
     });
     const titleArea = Utils.el('div', { className: 'episode-title-area' }, [
