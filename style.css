@@ -3315,6 +3315,208 @@ ul, ol { list-style: none; }
   padding: 2px 8px;
   white-space: nowrap;
 }
+.xfx-rel-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+/* 视图切换：按天 / 两周 */
+.xfx-rel-seg {
+  display: inline-flex;
+  background: var(--bg-tag);
+  border-radius: 6px;
+  padding: 2px;
+}
+.xfx-rel-seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.15s;
+}
+.xfx-rel-seg-btn:hover { color: var(--text-primary); }
+.xfx-rel-seg-btn.active {
+  background: #fff;
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+}
+
+/* ---- 释放间隔分隔线（按天视图） ---- */
+.xfx-rel-gap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 0 1px 62px;
+}
+.xfx-rel-gap-line {
+  flex: 1;
+  height: 1px;
+  background: var(--border-light);
+}
+.xfx-rel-gap-text {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  padding: 0 2px;
+}
+.xfx-rel-gap.tight .xfx-rel-gap-text {
+  color: var(--color-project-a-deep);
+  font-weight: 600;
+}
+
+/* ---- 两周横版日历 ---- */
+.xfx-rel-cal { margin-top: 2px; }
+.xfx-rel-cal-week,
+.xfx-rel-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.xfx-rel-cal-week { margin-bottom: 4px; }
+.xfx-rel-cal-wd {
+  text-align: center;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  font-weight: 600;
+  padding: 2px 0;
+}
+.xfx-rel-cal-cell {
+  min-height: 74px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  padding: 4px 5px 5px;
+  background: #FCFBF9;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow: hidden;
+}
+.xfx-rel-cal-cell.past { opacity: 0.5; }
+.xfx-rel-cal-cell.has {
+  background: #fff;
+  border-color: var(--border-color);
+  box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+}
+.xfx-rel-cal-cell.today {
+  border-color: var(--color-project-a);
+  background: #FFF8F9;
+}
+.xfx-rel-cal-cell.wk2 { border-style: dashed; }
+.xfx-rel-cal-cell.wk2.has { border-style: solid; }
+.xfx-rel-cal-top {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+  line-height: 1.1;
+}
+.xfx-rel-cal-day {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.xfx-rel-cal-wk {
+  font-size: 9px;
+  color: var(--text-tertiary);
+}
+.xfx-rel-cal-cell.today .xfx-rel-cal-day { color: var(--color-project-a-deep); }
+.xfx-rel-cal-today {
+  font-size: 8px;
+  color: #fff;
+  background: var(--color-project-a);
+  border-radius: 3px;
+  padding: 0 3px;
+  line-height: 1.35;
+}
+.xfx-rel-cal-gap {
+  margin-left: auto;
+  font-size: 9px;
+  color: var(--text-secondary);
+  background: var(--bg-tag);
+  border-radius: 3px;
+  padding: 0 3px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.xfx-rel-cal-gap.tight {
+  color: #C62828;
+  background: #FFEBEE;
+  font-weight: 600;
+}
+.xfx-rel-cal-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.xfx-rel-cal-chip {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--text-primary);
+  background: var(--bg-tag);
+  border-radius: 3px;
+  padding: 1px 4px;
+  border-left: 2px solid #9B9BA0;
+  min-width: 0;
+}
+.xfx-rel-cal-chip.linkable { cursor: pointer; }
+.xfx-rel-cal-chip.linkable:hover { background: var(--bg-hover); }
+.xfx-rel-cal-chip-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #9B9BA0;
+}
+.xfx-rel-cal-chip-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xfx-rel-cal-chip.st-editing { border-left-color: var(--color-info); background: #E3F2FD; }
+.xfx-rel-cal-chip.st-nocover { border-left-color: var(--color-conflict); background: #FFEBEE; }
+.xfx-rel-cal-chip.st-ready { border-left-color: var(--color-cascade); background: #FFF3E0; }
+.xfx-rel-cal-chip.st-done { border-left-color: var(--color-success); background: #E8F5E9; }
+
+.xfx-rel-cal-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--border-light);
+}
+.xfx-rel-cal-lg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--text-tertiary);
+}
+.xfx-rel-cal-lg-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: #9B9BA0;
+}
+.xfx-rel-cal-lg-dot.st-editing { background: var(--color-info); }
+.xfx-rel-cal-lg-dot.st-nocover { background: var(--color-conflict); }
+.xfx-rel-cal-lg-dot.st-ready { background: var(--color-cascade); }
+.xfx-rel-cal-lg-dot.st-done { background: var(--color-success); }
 
 /* ---- 空状态 ---- */
 .xfx-rel-empty {
@@ -3767,4 +3969,20 @@ ul, ol { list-style: none; }
 @media (max-width: 780px) {
   .ov-tab { padding: 7px 10px; font-size: 12px; }
   .tab-add-window { display: none; }
+}
+
+/* ---- v3.8.9 发布排期两周视图：窄屏适配 ---- */
+@media (max-width: 900px) {
+  /* 日历格太窄时，条目名折行显示，避免全被省略号吃掉 */
+  .xfx-rel-cal-cell { min-height: 64px; padding: 3px 4px; }
+  .xfx-rel-cal-chip-name { white-space: normal; line-height: 1.25; }
+  .xfx-rel-cal-wd { font-size: 9px; }
+  .xfx-rel-gap { padding-left: 54px; }
+}
+@media (max-width: 640px) {
+  .xfx-rel-cal-cell { min-height: 56px; }
+  .xfx-rel-cal-chip { font-size: 9.5px; padding: 1px 3px; }
+  .xfx-rel-cal-wk { display: none; }
+  .xfx-rel-cal-gap { font-size: 8px; }
+  .xfx-rel-head-right { width: 100%; justify-content: space-between; }
 }

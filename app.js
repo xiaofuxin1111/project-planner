@@ -3,8 +3,8 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.8';
-window.__APP_BUILD_DATE__ = '2026-10-27';
+window.__APP_VERSION__ = 'v3.8.9';
+window.__APP_BUILD_DATE__ = '2026-10-28';
 
 /* ===== 配置常量 ===== */
 
@@ -2004,7 +2004,8 @@ const EpisodeFocus = {
 
 /* ---------- ① 未来两周发布排期 ---------- */
 const ReleaseBoard = {
-  _open: {},   // { 'YYYY-MM-DD': true } 点击展开的日期
+  _open: {},   // { '<date>|<itemId>': true } 展开的关联剧集
+  _view: 'auto', // auto（默认按天） | calendar（两周日历视图）
 
   // 今天的 00:00（避免时分秒影响比较）
   today0() {
@@ -2012,23 +2013,58 @@ const ReleaseBoard = {
     return new Date(n.getFullYear(), n.getMonth(), n.getDate());
   },
 
-  // 收集未来 14 天（含今天）的所有排期条目，按日期升序
-  collect() {
+  // v3.8.9：两周窗口改为自然周对齐（本周一 → 下周日，共 14 格），
+  // 这样空白的日子也在位，能看清「两次发布之间隔了几天」。
+  windowStart() {
+    const t = this.today0();
+    const dow = (t.getDay() + 6) % 7; // 周一=0 … 周日=6
+    return new Date(t.getFullYear(), t.getMonth(), t.getDate() - dow);
+  },
+
+  // 14 天格子，无论有无内容都返回
+  grid() {
+    const start = this.windowStart();
     const out = [];
-    const base = this.today0();
     for (let i = 0; i < 14; i++) {
-      const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
+      const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
       const ds = IpScheduleBoard.dateStr(d);
-      const items = Store.getIpScheduleDay(ds);
-      if (!items.length) continue;
-      const week = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
       out.push({
-        date: ds, dateObj: d, week, isToday: i === 0, offset: i,
-        items,
+        date: ds,
+        dateObj: d,
+        week: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()],
+        weekShort: ['日', '一', '二', '三', '四', '五', '六'][d.getDay()],
+        isToday: ds === IpScheduleBoard.dateStr(this.today0()),
+        isPast: d < this.today0(),
+        offset: i,
+        weekIndex: i < 7 ? 0 : 1,       // 第 1 周 / 第 2 周
+        dayIndex: i % 7,
+        items: Store.getIpScheduleDay(ds) || [],
         label: (d.getMonth() + 1) + '月' + d.getDate() + '日',
+        shortLabel: (d.getMonth() + 1) + '/' + d.getDate(),
       });
     }
     return out;
+  },
+
+  // 只保留有内容的日期（列表视图用），并计算相邻发布间隔
+  collect() {
+    return this._computeGaps(this.grid().filter(d => d.items.length > 0));
+  },
+
+  // 计算相邻两次发布之间相隔几天，返回 { gapBefore: n }
+  _computeGaps(flat) {
+    let prev = null;
+    flat.forEach(row => {
+      if (prev) {
+        const a = new Date(prev.date + 'T00:00:00');
+        const b = new Date(row.date + 'T00:00:00');
+        row.gapBefore = Math.round((b.getTime() - a.getTime()) / 86400000);
+      } else {
+        row.gapBefore = 0;
+      }
+      prev = row;
+    });
+    return flat;
   },
 
   // 用一个视频名去匹配剧集：名称互相包含即视为相关
@@ -2049,35 +2085,70 @@ const ReleaseBoard = {
   },
 
   render(projectId) {
-    const days = this.collect();
+    const fullGrid = this.grid();
+    const days = this._computeGaps(fullGrid.filter(d => d.items.length > 0));
     const card = Utils.el('div', { className: 'xfx-rel-card' });
+
+    const startD = fullGrid[0].dateObj;
+    const endD = fullGrid[fullGrid.length - 1].dateObj;
+    const rangeTxt = `${startD.getMonth() + 1}月${startD.getDate()}日 – ${endD.getMonth() + 1}月${endD.getDate()}日`;
 
     // 标题
     const head = Utils.el('div', { className: 'xfx-rel-head' });
     head.appendChild(Utils.el('div', { className: 'xfx-rel-title' }, [
       Utils.el('span', { textContent: '🚀' }),
       Utils.el('span', { textContent: '发布排期' }),
-      Utils.el('span', { className: 'xfx-rel-hint', textContent: '· 未来两周，点击某条可看关联剧集' }),
+      Utils.el('span', { className: 'xfx-rel-hint', textContent: `· 未来两周 ${rangeTxt} · 点击某条可看关联剧集` }),
     ]));
-    const total = days.reduce((s, d) => s + d.items.length, 0);
-    head.appendChild(Utils.el('span', { className: 'xfx-rel-count', textContent: `共 ${total} 条` }));
+
+    const right = Utils.el('div', { className: 'xfx-rel-head-right' });
+    right.appendChild(Utils.el('span', { className: 'xfx-rel-count', textContent: `共 ${days.reduce((s, d) => s + d.items.length, 0)} 条` }));
+
+    // 视图切换：自动（有内容按天，无内容铺满两周）/ 两周横版日历
+    const seg = Utils.el('div', { className: 'xfx-rel-seg' });
+    [
+      { id: 'auto', name: '按天' },
+      { id: 'calendar', name: '两周' },
+    ].forEach(v => {
+      seg.appendChild(Utils.el('button', {
+        className: 'xfx-rel-seg-btn' + (this._view === v.id ? ' active' : ''),
+        type: 'button',
+        textContent: v.name,
+        onclick: () => { this._view = v.id; Views.render(); },
+      }));
+    });
+    right.appendChild(seg);
+    head.appendChild(right);
     card.appendChild(head);
 
-    if (days.length === 0) {
-      card.appendChild(Utils.el('div', { className: 'xfx-rel-empty' }, [
-        Utils.el('div', { className: 'xfx-rel-empty-icon', textContent: '🗓️' }),
-        Utils.el('div', { textContent: '未来两周还没有发布计划' }),
-        Utils.el('div', {
-          className: 'xfx-rel-empty-sub',
-          textContent: '展开下方的「发布月历」，在日期格里点 ＋ 添加就行',
-        }),
-      ]));
-      return card;
-    }
+    const showCalendar = this._view === 'calendar' || (this._view === 'auto' && days.length === 0);
 
+    if (showCalendar) {
+      card.appendChild(this._renderCalendarGrid(fullGrid, projectId));
+    } else {
+      card.appendChild(this._renderDayList(days, projectId));
+    }
+    return card;
+  },
+
+  /* ---------- A. 按天列表（有内容时的默认视图，含间隔标注） ---------- */
+  _renderDayList(days, projectId) {
     const list = Utils.el('div', { className: 'xfx-rel-list' });
-    days.forEach(day => {
-      const row = Utils.el('div', { className: 'xfx-rel-day' });
+
+    days.forEach((day, di) => {
+      // 与上一次发布之间的间隔
+      if (di > 0) {
+        const prev = days[di - 1];
+        const gap = day.gapBefore;
+        const gapTxt = gap <= 1 ? '连续发布' : `间隔 ${gap - 1} 天`;
+        list.appendChild(Utils.el('div', { className: 'xfx-rel-gap' + (gap <= 1 ? ' tight' : '') }, [
+          Utils.el('span', { className: 'xfx-rel-gap-line' }),
+          Utils.el('span', { className: 'xfx-rel-gap-text', textContent: gapTxt }),
+          Utils.el('span', { className: 'xfx-rel-gap-line' }),
+        ]));
+      }
+
+      const row = Utils.el('div', { className: 'xfx-rel-day' + (day.isPast ? ' past' : '') });
 
       const dateCell = Utils.el('div', { className: 'xfx-rel-date' + (day.isToday ? ' today' : '') });
       dateCell.appendChild(Utils.el('div', { className: 'xfx-rel-date-main', textContent: day.label }));
@@ -2087,75 +2158,166 @@ const ReleaseBoard = {
       }));
       row.appendChild(dateCell);
 
-      const body = Utils.el('div', { className: 'xfx-rel-body' });
-      day.items.forEach(it => {
-        const st = IpStatusMeta.label(it.status);
-        const key = it.status || 'todo';
-        const itemEl = Utils.el('div', { className: 'xfx-rel-item st-' + key });
-        itemEl.appendChild(Utils.el('span', { className: 'xfx-rel-item-dot' }));
-        itemEl.appendChild(Utils.el('span', { className: 'xfx-rel-item-name', textContent: it.name }));
-        itemEl.appendChild(Utils.el('span', { className: 'xfx-rel-item-status', textContent: st }));
-
-        const eps = this.matchEpisodes(projectId, it.name);
-        const canExpand = eps.length > 0;
-        const isOpen = !!this._open[day.date + '|' + it.id];
-        if (canExpand) {
-          itemEl.classList.add('clickable');
-          itemEl.appendChild(Utils.el('span', {
-            className: 'xfx-rel-item-arrow',
-            textContent: isOpen ? '▾' : '▸',
-          }));
-          itemEl.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const k = day.date + '|' + it.id;
-            this._open[k] = !this._open[k];
-            Views.render();
-          });
-        } else {
-          itemEl.classList.add('no-link');
-          itemEl.title = '没有找到同名剧集（排期名称与剧集名需有包含关系）';
-          // 让它也能点：点了给出明确解释，比"点了没反应"更友好
-          itemEl.addEventListener('click', (e) => {
-            e.stopPropagation();
-            Utils.showToast('这条排期没有同名剧集可跳转：给排期命名时带上剧集名即可自动关联', 'info');
-          });
-        }
-        body.appendChild(itemEl);
-
-        // 展开后显示关联剧集
-        if (canExpand && isOpen) {
-          const box = Utils.el('div', { className: 'xfx-rel-eps' });
-          eps.forEach((ep, idx) => {
-            const total2 = (Store.getTasks(ep.id) || []).length;
-            const done2 = (Store.getTasks(ep.id) || []).filter(t => t.status === 'done').length;
-            const epEl = Utils.el('div', {
-              className: 'xfx-rel-ep',
-              title: '点击定位到该剧集',
-              onclick: (e) => {
-                e.stopPropagation();
-                EpisodeFocus.go(ep.id);
-              },
-            }, [
-              Utils.el('span', { className: 'xfx-rel-ep-icon', textContent: idx === 0 ? '🎬' : '🎞️' }),
-              Utils.el('span', { className: 'xfx-rel-ep-name', textContent: ep.name }),
-              Utils.el('span', {
-                className: 'xfx-rel-ep-meta',
-                textContent: `${done2}/${total2} 项完成 · 进度 ${ep.progress || 0}%`,
-              }),
-            ]);
-            box.appendChild(epEl);
-          });
-          body.appendChild(box);
-        }
-      });
-
-      row.appendChild(body);
+      row.appendChild(this._buildBody(day, projectId));
       list.appendChild(row);
     });
-    card.appendChild(list);
-    return card;
+
+    return list;
+  },
+
+  /* ---------- B. 两周横版日历（14 格，空格也保留） ---------- */
+  _renderCalendarGrid(grid, projectId) {
+    const wrap = Utils.el('div', { className: 'xfx-rel-cal' });
+
+    // 星期表头
+    const wd = Utils.el('div', { className: 'xfx-rel-cal-week' });
+    ['一', '二', '三', '四', '五', '六', '日'].forEach(w => {
+      wd.appendChild(Utils.el('div', { className: 'xfx-rel-cal-wd', textContent: w }));
+    });
+    wrap.appendChild(wd);
+
+    const body = Utils.el('div', { className: 'xfx-rel-cal-grid' });
+    let prevReleaseIdx = -1;
+
+    grid.forEach((day, i) => {
+      const has = day.items.length > 0;
+      const cell = Utils.el('div', {
+        className: 'xfx-rel-cal-cell'
+          + (has ? ' has' : '')
+          + (day.isToday ? ' today' : '')
+          + (day.isPast ? ' past' : '')
+          + (day.weekIndex === 1 ? ' wk2' : '')
+          + (day.dayIndex === 0 ? ' wk-start' : ''),
+      });
+
+      const top = Utils.el('div', { className: 'xfx-rel-cal-top' });
+      top.appendChild(Utils.el('span', { className: 'xfx-rel-cal-day', textContent: String(day.dateObj.getDate()) }));
+      top.appendChild(Utils.el('span', { className: 'xfx-rel-cal-wk', textContent: day.weekShort }));
+      if (day.isToday) top.appendChild(Utils.el('span', { className: 'xfx-rel-cal-today', textContent: '今' }));
+
+      // 距上一次发布相隔几天（只在有内容且存在上一次时显示）
+      if (has && prevReleaseIdx >= 0) {
+        const gap = i - prevReleaseIdx;
+        top.appendChild(Utils.el('span', {
+          className: 'xfx-rel-cal-gap' + (gap <= 1 ? ' tight' : ''),
+          title: `距上一次发布 ${gap} 天`,
+          textContent: gap <= 1 ? '连发' : `+${gap}天`,
+        }));
+      }
+      cell.appendChild(top);
+
+      const bodyEl = Utils.el('div', { className: 'xfx-rel-cal-items' });
+      day.items.forEach(it => {
+        const key = it.status || 'todo';
+        const chip = Utils.el('div', {
+          className: 'xfx-rel-cal-chip st-' + key,
+          title: `${it.name} · ${IpStatusMeta.label(it.status)}`,
+        }, [
+          Utils.el('span', { className: 'xfx-rel-cal-chip-dot' }),
+          Utils.el('span', { className: 'xfx-rel-cal-chip-name', textContent: it.name }),
+        ]);
+        const eps = this.matchEpisodes(projectId, it.name);
+        if (eps.length) {
+          chip.classList.add('linkable');
+          chip.addEventListener('click', () => EpisodeFocus.go(eps[0].id));
+        }
+        bodyEl.appendChild(chip);
+      });
+      cell.appendChild(bodyEl);
+
+      if (has) prevReleaseIdx = i;
+      body.appendChild(cell);
+    });
+
+    wrap.appendChild(body);
+
+    // 图例
+    const legend = Utils.el('div', { className: 'xfx-rel-cal-legend' });
+    ReleaseBoardStatusLegend.forEach(s => {
+      legend.appendChild(Utils.el('span', { className: 'xfx-rel-cal-lg' }, [
+        Utils.el('span', { className: 'xfx-rel-cal-lg-dot st-' + s.key }),
+        Utils.el('span', { textContent: s.label }),
+      ]));
+    });
+    wrap.appendChild(legend);
+
+    return wrap;
+  },
+
+  /* ---------- 共用的某一天条目区 ---------- */
+  _buildBody(day, projectId) {
+    const body = Utils.el('div', { className: 'xfx-rel-body' });
+    day.items.forEach(it => {
+      const st = IpStatusMeta.label(it.status);
+      const key = it.status || 'todo';
+      const itemEl = Utils.el('div', { className: 'xfx-rel-item st-' + key });
+      itemEl.appendChild(Utils.el('span', { className: 'xfx-rel-item-dot' }));
+      itemEl.appendChild(Utils.el('span', { className: 'xfx-rel-item-name', textContent: it.name }));
+      itemEl.appendChild(Utils.el('span', { className: 'xfx-rel-item-status', textContent: st }));
+
+      const eps = this.matchEpisodes(projectId, it.name);
+      const canExpand = eps.length > 0;
+      const isOpen = !!this._open[day.date + '|' + it.id];
+      if (canExpand) {
+        itemEl.classList.add('clickable');
+        itemEl.appendChild(Utils.el('span', {
+          className: 'xfx-rel-item-arrow',
+          textContent: isOpen ? '▾' : '▸',
+        }));
+        itemEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const k = day.date + '|' + it.id;
+          this._open[k] = !this._open[k];
+          Views.render();
+        });
+      } else {
+        itemEl.classList.add('no-link');
+        itemEl.title = '没有找到同名剧集（排期名称与剧集名需有包含关系）';
+        itemEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          Utils.showToast('这条排期没有同名剧集可跳转：给排期命名时带上剧集名即可自动关联', 'info');
+        });
+      }
+      body.appendChild(itemEl);
+
+      // 展开后显示关联剧集
+      if (canExpand && isOpen) {
+        const box = Utils.el('div', { className: 'xfx-rel-eps' });
+        eps.forEach((ep, idx) => {
+          const total2 = (Store.getTasks(ep.id) || []).length;
+          const done2 = (Store.getTasks(ep.id) || []).filter(t => t.status === 'done').length;
+          const epEl = Utils.el('div', {
+            className: 'xfx-rel-ep',
+            title: '点击定位到该剧集',
+            onclick: (e) => {
+              e.stopPropagation();
+              EpisodeFocus.go(ep.id);
+            },
+          }, [
+            Utils.el('span', { className: 'xfx-rel-ep-icon', textContent: idx === 0 ? '🎬' : '🎞️' }),
+            Utils.el('span', { className: 'xfx-rel-ep-name', textContent: ep.name }),
+            Utils.el('span', {
+              className: 'xfx-rel-ep-meta',
+              textContent: `${done2}/${total2} 项完成 · 进度 ${ep.progress || 0}%`,
+            }),
+          ]);
+          box.appendChild(epEl);
+        });
+        body.appendChild(box);
+      }
+    });
+    return body;
   },
 };
+
+// 日历视图图例（与 IpScheduleBoard 的状态保持一致）
+const ReleaseBoardStatusLegend = [
+  { key: 'todo', label: '待拍摄' },
+  { key: 'editing', label: '剪辑中' },
+  { key: 'nocover', label: '缺封面' },
+  { key: 'ready', label: '待发布' },
+  { key: 'done', label: '已发布' },
+];
 
 /* ---------- ② 剧集 ---------- */
 const EpisodePanel = {
