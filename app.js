@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.9';
+window.__APP_VERSION__ = 'v3.8.10';
 window.__APP_BUILD_DATE__ = '2026-10-28';
 
 /* ===== 配置常量 ===== */
@@ -495,6 +495,14 @@ const CloudSync = {
       const c = crew[pid];
       if (c && Array.isArray(c.members) && c.members.length > 0) rec['ipcrew:' + pid] = c;
     });
+    // 选题库：整库一个实体
+    const topicsMeta = (typeof Store !== 'undefined' && Store.data && Store.data.topicsMeta) || {};
+    const topicList = (typeof Store !== 'undefined' && Store.data && Store.data.topics) || [];
+    rec['topics:main'] = {
+      items: topicList,
+      updatedAt: topicsMeta.updatedAt || '',
+      updatedBy: topicsMeta.updatedBy || '',
+    };
     return rec;
   },
 
@@ -617,6 +625,17 @@ const CloudSync = {
         // 整月粒度的 last-writer-wins
         if (remoteTs > localTs) {
           d.ipSchedules[ym] = data;
+          snap[rid] = this._recStr(data);
+          note(data.updatedBy);
+        }
+      }
+      else if (rid === 'topics:main') {
+        const remoteTs = (data && data.updatedAt) || '';
+        d.topicsMeta = d.topicsMeta || {};
+        const localTs = d.topicsMeta.updatedAt || '';
+        if (remoteTs > localTs) {
+          d.topics = Array.isArray(data.items) ? data.items : [];
+          d.topicsMeta = { updatedAt: remoteTs, updatedBy: data.updatedBy || '' };
           snap[rid] = this._recStr(data);
           note(data.updatedBy);
         }
@@ -774,6 +793,7 @@ const Store = {
         this.ensureScheduleWindows();
         this.ensureIpSchedules();
         this.ensureIpCrew();
+        this.ensureTopics();
         if (this.applyProjectRenames()) this.saveLocal();
         return;
       }
@@ -828,6 +848,53 @@ const Store = {
   /* ===== 相关人员的角色配置（按项目，手动指定） =====
      结构：data.ipCrew = { 'p1': { updatedAt, updatedBy, members: [{ userId, role }] } }
      只存「谁 + 角色」，姓名头像仍从 users 实时读取，改名换头像会自动跟随 */
+  /* ===== 选题库（v3.8.10） =====
+     结构：data.topics = [{ id, title, url, source, shots:[文件名], analysis, progress, createdAt, updatedAt }]
+     整库按一个实体同步，选题条目本身手动维护，不与剧集/排期联动 */
+  ensureTopics() {
+    if (!this.data) return [];
+    if (!Array.isArray(this.data.topics)) this.data.topics = [];
+    return this.data.topics;
+  },
+
+  getTopics() {
+    return this.ensureTopics();
+  },
+
+  addTopic(topic) {
+    const list = this.ensureTopics();
+    const now = Date.now();
+    const item = Object.assign({
+      id: 'tp_' + now + '_' + Math.random().toString(36).slice(2, 6),
+      title: '',
+      url: '',
+      source: '',
+      shots: [],
+      analysis: '',
+      progress: '',
+      createdAt: now,
+      updatedAt: now,
+    }, topic || {});
+    list.push(item);
+    return item;
+  },
+
+  updateTopic(id, patch) {
+    const list = this.ensureTopics();
+    const idx = list.findIndex(t => t.id === id);
+    if (idx < 0) return null;
+    list[idx] = Object.assign({}, list[idx], patch, { updatedAt: Date.now() });
+    return list[idx];
+  },
+
+  deleteTopic(id) {
+    const list = this.ensureTopics();
+    const idx = list.findIndex(t => t.id === id);
+    if (idx < 0) return false;
+    list.splice(idx, 1);
+    return true;
+  },
+
   ensureIpCrew() {
     if (!this.data) return {};
     if (!this.data.ipCrew || typeof this.data.ipCrew !== 'object') this.data.ipCrew = {};
@@ -1320,6 +1387,7 @@ const Store = {
       cascadeHistory: [],
       ipSchedules: {},
       ipCrew: {},
+      topics: [],
       meta: {
         scheduleWindows: [
           { id: 'win_u1', name: '小福馨日程', assignedUserId: 'u1', color: '#88B4D4', icon: '🌸', createdAt: new Date().toISOString() },
@@ -2319,6 +2387,567 @@ const ReleaseBoardStatusLegend = [
   { key: 'done', label: '已发布' },
 ];
 
+/* ---------- ⑤ 选题库（v3.8.10） ----------
+   形式对齐用户提供的 Excel「选题库」工作表：标题 / 超链接 / 截图 / 来源 / 分析 / 进度
+   纯手动维护，不与剧集、排期联动。
+   进度三档：'' 未开始 · 进行中 · 已完成（Excel 原表用「进行中 / 已完成」） */
+const TOPIC_PROGRESS = [
+  { key: '', label: '未开始' },
+  { key: '进行中', label: '进行中' },
+  { key: '已完成', label: '已完成' },
+];
+
+/* ---------- 选题库预置数据（来源：小福馨内容排期（商单+常规内容）.xlsx 的「选题库」表） ----------
+   不自动写入，仅在用户点击「导入 Excel 原始选题」时灌入，避免污染已有本地数据。 */
+const TOPIC_SEED = [
+  {
+    "title": "https://x.com/DehumanoaDeus/status/2091558229683626051",
+    "url": "https://x.com/DehumanoaDeus/status/2091558229683626051",
+    "source": "X",
+    "shots": [
+      "截屏2026-08-24 16.51.05.png"
+    ],
+    "analysis": "Andrej Karpathy 的2小时免费讲座（智能体→循环→图→自改进系统）是AI领域顶级干货。价值点：1）权威背书——Karpathy 是前OpenAI/特斯拉核心成员，内容可信度极高；2）信息密度大——对比1万美元训练营仍有过之，制造强烈价值反差；3）趋势前沿——从智能体到自改进系统是当前AI最火的方向，用户关注度高；4）免费属性降低门槛，极易传播。适合做成「大佬免费资源」类干货分享，自带收藏转发属性。",
+    "progress": ""
+  },
+  {
+    "title": "https://x.com/DehumanoaDeus/status/2091558229683626051",
+    "url": "https://x.com/DehumanoaDeus/status/2091558229683626051",
+    "source": "X",
+    "shots": [
+      "截屏2026-08-24 16.48.44.png"
+    ],
+    "analysis": "Claude Code 核心工程师发布的28分钟提示词教程视频，含金量极高。价值点：1）身份稀缺——从零创建 Claude Code 的工程师本人讲解，比第三方课程更权威；2）内容硬核——CLAUDE.md、记忆快捷键、并行会话等都是进阶玩家真正需要的技巧；3）价格锚点——对比300美元课程仍更优，制造「免费宝藏内容」传播点；4）普适性强——开发者、新手、老用户都能受益，受众广。适合做「隐藏技巧/进阶玩法」选题，评论区讨论度高。",
+    "progress": "进行中"
+  },
+  {
+    "title": "https://x.com/bcherny/status/2077929379661844559",
+    "url": "https://x.com/bcherny/status/2077929379661844559",
+    "source": "",
+    "shots": [
+      "4ad428b1273f9518d94a801f68d7e9af.png",
+      "4a6de79051af91845a02003516c1703f.png"
+    ],
+    "analysis": "Boris Cherny 的「AI 采用四阶段模型」是企业级AI落地的实用框架。价值点：1）框架化表达——用阶段+瓶颈+工具+护栏的结构化表格呈现，信息密度高、易传播；2）共鸣性强——「有人用AI提效10倍，但公司其他部门没跟上」精准戳中大量职场人的痛点；3）B端价值——对管理者和技术负责人有直接参考意义，决策层人群愿意收藏分享；4）作者权威性——作者天天和各公司工程师交流，结论来自真实观察而非空想。适合做「认知升级/方法论」类选题，引发用户对自身所处阶段的讨论。",
+    "progress": "已完成"
+  },
+  {
+    "title": "学了一堆AI，钱在哪里 你对AI的生意了解多少？",
+    "url": "https://www.douyin.com/video/7694689334666005798",
+    "source": "抖音",
+    "shots": [],
+    "analysis": "「学了一堆AI，钱在哪里」直击AI学习者最核心的焦虑——学了但不知道怎么变现。价值点：1）痛点精准——很多人学了各种AI工具却赚不到钱，这个标题直接戳中要害；2）商业价值高——用户对「AI如何赚钱」的话题天然有高兴趣，完播率和互动率都好；3）信息差感强——观众会好奇「AI的生意到底有哪些」，驱动点击；4）与账号AI定位高度契合，且商业向内容更容易吸引有付费意愿的粉丝。适合做成「AI变现/商机盘点」类选题，评论区容易形成讨论。",
+    "progress": ""
+  },
+  {
+    "title": "小白如何入门AI及吃上红利（学习路径）",
+    "url": "https://www.douyin.com/video/7696474733365374705",
+    "source": "抖音",
+    "shots": [],
+    "analysis": "「小白AI入门学习路径」是经典常青选题，受众基数极大。价值点：1）需求永恒——永远有新入场的小白不知道从哪学起，搜索流量稳定；2）路径感强——给初学者一张清晰地图，降低入门恐惧感，收藏价值高；3）利他属性强——分享给新手朋友的转发率高；4）可以做成系列内容——每一层级展开都是一期新内容。适合做「入门指南/学习路线」类选题，容易涨粉和积累口碑，也方便后续引流到更深度内容。",
+    "progress": ""
+  },
+  {
+    "title": "国产AI教程让AI圈集体破防？",
+    "url": "https://www.douyin.com/video/7698686948197649727",
+    "source": "抖音",
+    "shots": [],
+    "analysis": "「国产AI教程让AI圈集体破防」自带争议性和民族情绪点。价值点：1）冲突感强——「集体破防」制造强烈好奇心，驱动点击；2）国产AI话题自带流量——国内用户对国产AI进展关注度高，有民族自豪感加持；3）争议性带来互动——支持者和质疑者都会在评论区发言，拉高互动率；4）时效性强——紧跟国产AI工具发布节奏，容易蹭热点。适合做「热点事件/行业观察」类选题，播放量天花板高，但要注意内容客观中立、避免过度吹捧。",
+    "progress": ""
+  },
+  {
+    "title": "为了不再剪视频，我做了这个...",
+    "url": "https://www.douyin.com/video/7697294486002502975",
+    "source": "抖音",
+    "shots": [],
+    "analysis": "「为了不再剪视频，我做了这个AI工具」是典型的「问题驱动+解决方案」叙事结构。价值点：1）共鸣痛点——剪辑视频费时费力是大量创作者的共同痛点；2）故事感强——「为了解决自己的问题而造工具」的叙事有代入感，观众愿意看到底；3）展示效果直观——AI剪视频的效果可视化强，视频呈现上有冲击力；4）实用性强——观众看完就想上手试试，收藏转发率高。适合做「AI工具测评/效率神器」类选题，容易引导用户试用和关注。",
+    "progress": ""
+  },
+  {
+    "title": "不要只用AI聊天",
+    "url": "https://www.douyin.com/video/7698135877286310245",
+    "source": "抖音",
+    "shots": [],
+    "analysis": "「不要只用AI聊天」反常识标题，打破用户固有认知。价值点：1）认知冲击——大部分人用AI还停留在聊天阶段，这个标题直接点出误区，制造「我是不是也错了」的好奇心；2）干货属性强——观众预期能学到AI的高阶用法，价值感知明确；3）覆盖面广——几乎所有AI使用者都能从中受益，受众基数大；4）与账号「深度AI应用」的定位契合，有利于建立专业形象。适合做「AI高阶玩法/效率提升」类选题，容易获得用户认可和关注。",
+    "progress": ""
+  },
+  {
+    "title": "vibecoding大赏| 养大肥鱼别错过！5个GitHub高星Skill，解决AI读冗余、信息过时、啰嗦、Overload",
+    "url": "https://www.douyin.com/video/7698702561587924403",
+    "source": "抖音",
+    "shots": [],
+    "analysis": "「5个GitHub高星Skill解决AI读冗余、信息过时、啰嗦、Overload」精准命中当前AI Agent的核心痛点。价值点：1）痛点具体——读冗余、信息过时、啰嗦、Overload 都是使用AI时的真实体感问题，用户一看就懂；2）工具清单型内容——5个Skill打包推荐，信息密度高、收藏价值强；3）vibecoding 概念新——蹭上潮流热词，吸引技术型用户；4）GitHub高星背书——质量有保障，可信度高。适合做「AI工具推荐/效率提升」类选题，技术向粉丝转化率高。",
+    "progress": ""
+  },
+  {
+    "title": "用ai学ai，才是唯一正确路径",
+    "url": "https://www.douyin.com/video/7695405692862289573",
+    "source": "抖音",
+    "shots": [],
+    "analysis": "「用AI学AI，才是唯一正确路径」观点鲜明，自带方法论属性。价值点：1）观点性强——「唯一正确路径」这种绝对化表述容易引发讨论，同意的点赞、不同意的评论，互动率高；2）自指循环有趣——用AI来学AI本身就是一个很有吸引力的概念，观众好奇具体怎么做；3）学习类内容常青——想入门AI的人永远在找高效方法，这个选题精准打中；4）可操作性强——观众看完能立即实践，实用价值感知高。适合做「AI学习方法论」类选题，容易建立账号的专业人设。",
+    "progress": ""
+  },
+  {
+    "title": "AI时代，如何选电脑？【小白必看】",
+    "url": "https://www.douyin.com/video/7698718742766718227",
+    "source": "抖音",
+    "shots": [],
+    "analysis": "「AI时代如何选电脑」是工具选购类经典选题，小白刚需。价值点：1）刚需明确——想买电脑又怕买错、怕过时的大有人在，尤其在AI时代硬件需求变化快；2）决策辅助价值高——用户需要有人帮他理清「跑AI到底需要什么配置」，降低决策成本；3）搜索流量稳定——「AI电脑推荐/配置」是长期搜索热词，视频生命周期长；4）小白标签精准——「小白必看」明确受众，降低用户点击门槛。适合做「AI硬件/选购指南」类选题，容易积累长尾流量，也方便后续接数码类商单。",
+    "progress": ""
+  },
+  {
+    "title": "动动嘴我的Ai私人助理帮我轻松完成工作！",
+    "url": "https://www.douyin.com/video/7698388593517483259",
+    "source": "抖音",
+    "shots": [],
+    "analysis": "「动动嘴AI私人助理帮我轻松完成工作」展示AI助手的实际应用效果，场景感强。价值点：1）效果直观——「动动嘴就完成工作」的展示极具视觉冲击力，观众容易被种草；2）向往感强——每个人都想有个私人助理帮自己干活，情绪驱动强；3）实用性高——展示具体工作场景（写文档、做表格、安排日程等），用户能直接对应到自己的工作；4）口语化表达——「动动嘴」「轻松完成」接地气，符合短视频语言风格。适合做「AI效率工具/应用场景」类选题，完播率和转化关注效果好。",
+    "progress": ""
+  }
+];
+
+const TopicLibrary = {
+  _q: '',          // 搜索关键字
+  _filter: 'all',  // all | empty | doing | done
+  _editing: null,  // 正在编辑的 id 或 'new'
+  _draft: null,    // 编辑中的草稿
+
+  progressMeta(v) {
+    const k = String(v || '').trim();
+    if (k === '已完成') return { key: 'done', label: '已完成' };
+    if (k === '进行中') return { key: 'doing', label: '进行中' };
+    return { key: 'todo', label: '未开始' };
+  },
+
+  _match(t) {
+    const q = this._q.trim().toLowerCase();
+    if (q) {
+      const hay = [t.title, t.url, t.source, t.analysis].join(' ').toLowerCase();
+      if (hay.indexOf(q) < 0) return false;
+    }
+    const p = this.progressMeta(t.progress).key;
+    if (this._filter === 'empty' && p !== 'todo') return false;
+    if (this._filter === 'doing' && p !== 'doing') return false;
+    if (this._filter === 'done' && p !== 'done') return false;
+    return true;
+  },
+
+  _startEdit(t) {
+    this._editing = t ? t.id : 'new';
+    this._draft = t ? Object.assign({}, t) : {
+      title: '', url: '', source: '', shots: [], analysis: '', progress: '',
+    };
+    Views.render();
+    setTimeout(() => {
+      const node = document.querySelector('.xfx-tp-form input.xfx-tp-in-title');
+      if (node) node.focus();
+    }, 60);
+  },
+
+  _cancelEdit() {
+    this._editing = null;
+    this._draft = null;
+    Views.render();
+  },
+
+  _save() {
+    const d = this._draft || {};
+    const title = String(d.title || '').trim();
+    const url = String(d.url || '').trim();
+    if (!title && !url) {
+      Utils.showToast('标题和链接至少填一个', 'warn');
+      return;
+    }
+    // 链接即标题时（原表大量如此），用链接兜底做标题展示
+    const payload = {
+      title: title || url,
+      url,
+      source: String(d.source || '').trim(),
+      shots: Array.isArray(d.shots) ? d.shots.slice() : [],
+      analysis: String(d.analysis || '').trim(),
+      progress: String(d.progress || '').trim(),
+    };
+    if (this._editing === 'new') {
+      Store.addTopic(payload);
+    } else {
+      Store.updateTopic(this._editing, payload);
+    }
+    // 打选题库整体时间戳，供云同步 LWW 使用
+    Store.data.topicsMeta = { updatedAt: new Date().toISOString(), updatedBy: (Store.getCurrentUser() || {}).name || '' };
+    Store.save();
+    this._editing = null;
+    this._draft = null;
+    Views.render();
+    Utils.showToast('已保存到选题库', 'success');
+  },
+
+  _remove(t) {
+    if (!window.confirm(`删除选题「${t.title || t.url}」？此操作不可撤销。`)) return;
+    Store.deleteTopic(t.id);
+    Store.data.topicsMeta = { updatedAt: new Date().toISOString(), updatedBy: (Store.getCurrentUser() || {}).name || '' };
+    Store.save();
+    Views.render();
+    Utils.showToast('已删除', 'success');
+  },
+
+  // 一键导入 Excel 原始选题（仅在空库时提供入口）
+  _importSeed() {
+    if (typeof TOPIC_SEED === 'undefined' || !TOPIC_SEED.length) return;
+    if (!window.confirm(`将把 Excel「选题库」的 ${TOPIC_SEED.length} 条记录导入当前选题库，确定吗？`)) return;
+    TOPIC_SEED.forEach(t => Store.addTopic(Object.assign({}, t)));
+    Store.data.topicsMeta = { updatedAt: new Date().toISOString(), updatedBy: (Store.getCurrentUser() || {}).name || '' };
+    Store.save();
+    Views.render();
+    Utils.showToast(`已导入 ${TOPIC_SEED.length} 条选题`, 'success');
+  },
+
+  _cycleProgress(t) {
+    const order = ['', '进行中', '已完成'];
+    const cur = String(t.progress || '').trim();
+    const i = order.indexOf(cur);
+    const next = order[(i + 1) % order.length];
+    Store.updateTopic(t.id, { progress: next });
+    Store.data.topicsMeta = { updatedAt: new Date().toISOString(), updatedBy: (Store.getCurrentUser() || {}).name || '' };
+    Store.save();
+    Views.render();
+  },
+
+  /* ---------- 渲染 ---------- */
+  render(projectId) {
+    const card = Utils.el('div', { className: 'xfx-tp-card' });
+    const all = Store.getTopics().slice();
+
+    /* 标题栏 */
+    const head = Utils.el('div', { className: 'xfx-tp-head' });
+    head.appendChild(Utils.el('div', { className: 'xfx-tp-title' }, [
+      Utils.el('span', { textContent: '💡' }),
+      Utils.el('span', { textContent: '选题库' }),
+      Utils.el('span', { className: 'xfx-tp-hint', textContent: '· 收集灵感与对标，确认后再排进发布排期' }),
+    ]));
+
+    const right = Utils.el('div', { className: 'xfx-tp-head-right' });
+    right.appendChild(Utils.el('span', { className: 'xfx-tp-count', textContent: `共 ${all.length} 条` }));
+    if (all.length === 0 && (typeof TOPIC_SEED !== 'undefined' && TOPIC_SEED.length)) {
+      right.appendChild(Utils.el('button', {
+        className: 'xfx-tp-import', type: 'button',
+        title: `把 Excel「选题库」原有的 ${TOPIC_SEED.length} 条选题导入进来`,
+        textContent: `导入 Excel 原始选题（${TOPIC_SEED.length}）`,
+        onclick: () => this._importSeed(),
+      }));
+    }
+    right.appendChild(Utils.el('button', {
+      className: 'xfx-tp-add', type: 'button', textContent: '+ 新增选题',
+      onclick: () => this._startEdit(null),
+    }));
+    head.appendChild(right);
+    card.appendChild(head);
+
+    /* 工具条：搜索 + 进度筛选 */
+    const bar = Utils.el('div', { className: 'xfx-tp-bar' });
+    const search = Utils.el('input', {
+      className: 'xfx-tp-search',
+      type: 'search',
+      placeholder: '搜索标题、链接、来源或分析…',
+    });
+    search.value = this._q;
+    search.addEventListener('input', () => {
+      this._q = search.value;
+      this._rerenderList();
+    });
+    bar.appendChild(search);
+
+    const chips = Utils.el('div', { className: 'xfx-tp-chips' });
+    const counts = { all: all.length, empty: 0, doing: 0, done: 0 };
+    all.forEach(t => { counts[this.progressMeta(t.progress).key === 'todo' ? 'empty' : this.progressMeta(t.progress).key]++; });
+    [
+      { id: 'all', label: '全部', n: counts.all },
+      { id: 'empty', label: '未开始', n: counts.empty },
+      { id: 'doing', label: '进行中', n: counts.doing },
+      { id: 'done', label: '已完成', n: counts.done },
+    ].forEach(f => {
+      chips.appendChild(Utils.el('button', {
+        className: 'xfx-tp-chip' + (this._filter === f.id ? ' active' : ''),
+        type: 'button',
+      }, [
+        Utils.el('span', { textContent: f.label }),
+        Utils.el('span', { className: 'xfx-tp-chip-n', textContent: String(f.n) }),
+      ]));
+      const btn = chips.lastChild;
+      btn.addEventListener('click', () => { this._filter = f.id; Views.render(); });
+    });
+    bar.appendChild(chips);
+    card.appendChild(bar);
+
+    /* 表格 */
+    const wrap = Utils.el('div', { className: 'xfx-tp-table-wrap' });
+    card.appendChild(wrap);
+    this._tableWrap = wrap;
+    this._renderTable(wrap);
+
+    return card;
+  },
+
+  // 搜索/筛选时只重绘表格，避免输入框失焦
+  _rerenderList() {
+    if (this._tableWrap && this._tableWrap.isConnected) this._renderTable(this._tableWrap);
+  },
+
+  _renderTable(wrap) {
+    wrap.innerHTML = '';
+    const all = Store.getTopics().slice();
+    const rows = all.filter(t => this._match(t));
+
+    // 新增 / 编辑中的表单直接置顶
+    if (this._editing === 'new') {
+      wrap.appendChild(this._renderForm(null));
+    }
+
+    if (all.length === 0 && this._editing !== 'new') {
+      wrap.appendChild(Utils.el('div', { className: 'xfx-tp-empty' }, [
+        Utils.el('div', { className: 'xfx-tp-empty-icon', textContent: '💡' }),
+        Utils.el('div', { textContent: '选题库还是空的' }),
+        Utils.el('div', {
+          className: 'xfx-tp-empty-sub',
+          textContent: '点右上角「+ 新增选题」，把看到的对标内容存进来',
+        }),
+      ]));
+      return;
+    }
+
+    if (rows.length === 0 && this._editing !== 'new') {
+      wrap.appendChild(Utils.el('div', { className: 'xfx-tp-empty' }, [
+        Utils.el('div', { className: 'xfx-tp-empty-icon', textContent: '🔍' }),
+        Utils.el('div', { textContent: '没有匹配的选题' }),
+      ]));
+      return;
+    }
+
+    const table = Utils.el('table', { className: 'xfx-tp-table' });
+
+    // 表头（与 Excel 一致）
+    const thead = Utils.el('thead');
+    const trh = Utils.el('tr');
+    [
+      { k: 'title', label: '标题', w: '' },
+      { k: 'url', label: '超链接', w: 'xfx-tp-col-url' },
+      { k: 'shots', label: '截图', w: 'xfx-tp-col-shots' },
+      { k: 'source', label: '来源', w: 'xfx-tp-col-source' },
+      { k: 'analysis', label: '分析', w: 'xfx-tp-col-analysis' },
+      { k: 'progress', label: '进度', w: 'xfx-tp-col-progress' },
+      { k: 'ops', label: '操作', w: 'xfx-tp-col-ops' },
+    ].forEach(c => {
+      trh.appendChild(Utils.el('th', { className: c.w, textContent: c.label }));
+    });
+    thead.appendChild(trh);
+    table.appendChild(thead);
+
+    const tbody = Utils.el('tbody');
+    rows.forEach(t => {
+      if (this._editing === t.id) {
+        tbody.appendChild(this._renderForm(t));
+        return;
+      }
+      tbody.appendChild(this._renderRow(t));
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+  },
+
+  _renderRow(t) {
+    const pm = this.progressMeta(t.progress);
+    const tr = Utils.el('tr', { className: 'xfx-tp-row' });
+
+    // 标题
+    tr.appendChild(Utils.el('td', { className: 'xfx-tp-c-title' }, [
+      Utils.el('div', { className: 'xfx-tp-title-text', textContent: t.title || '（未命名）' }),
+    ]));
+
+    // 超链接
+    const urlTd = Utils.el('td', { className: 'xfx-tp-col-url' });
+    if (t.url) {
+      let host = '';
+      try { host = new URL(t.url).hostname.replace(/^www\./, ''); } catch (e) { host = ''; }
+      urlTd.appendChild(Utils.el('a', {
+        className: 'xfx-tp-link',
+        href: t.url,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        title: t.url,
+        textContent: host || '打开链接',
+      }));
+    } else {
+      urlTd.appendChild(Utils.el('span', { className: 'xfx-tp-muted', textContent: '—' }));
+    }
+    tr.appendChild(urlTd);
+
+    // 截图
+    const shotTd = Utils.el('td', { className: 'xfx-tp-col-shots' });
+    const shots = Array.isArray(t.shots) ? t.shots : [];
+    if (shots.length) {
+      const box = Utils.el('div', { className: 'xfx-tp-shots' });
+      shots.slice(0, 3).forEach(name => {
+        box.appendChild(Utils.el('span', { className: 'xfx-tp-shot', title: name, textContent: '🖼' }));
+      });
+      if (shots.length > 3) {
+        box.appendChild(Utils.el('span', { className: 'xfx-tp-shot-more', textContent: `+${shots.length - 3}` }));
+      }
+      shotTd.appendChild(box);
+    } else {
+      shotTd.appendChild(Utils.el('span', { className: 'xfx-tp-muted', textContent: '—' }));
+    }
+    tr.appendChild(shotTd);
+
+    // 来源
+    tr.appendChild(Utils.el('td', { className: 'xfx-tp-col-source' }, [
+      Utils.el('span', {
+        className: 'xfx-tp-src' + (t.source ? '' : ' is-empty'),
+        textContent: t.source || '—',
+      }),
+    ]));
+
+    // 分析（可展开/收起）
+    const anTd = Utils.el('td', { className: 'xfx-tp-col-analysis' });
+    if (t.analysis) {
+      const clipped = this._isClipped(t.analysis);
+      const txt = Utils.el('div', {
+        className: 'xfx-tp-analysis' + (clipped ? ' clipped' : ''),
+        textContent: t.analysis,
+      });
+      anTd.appendChild(txt);
+      if (clipped) {
+        const more = Utils.el('button', { className: 'xfx-tp-more', type: 'button', textContent: '展开全文' });
+        more.addEventListener('click', () => {
+          const on = txt.classList.toggle('clipped');
+          more.textContent = on ? '展开全文' : '收起';
+        });
+        anTd.appendChild(more);
+      }
+    } else {
+      anTd.appendChild(Utils.el('span', { className: 'xfx-tp-muted', textContent: '—' }));
+    }
+    tr.appendChild(anTd);
+
+    // 进度（点击循环切换）
+    const pgTd = Utils.el('td', { className: 'xfx-tp-col-progress' });
+    pgTd.appendChild(Utils.el('button', {
+      className: 'xfx-tp-pg pg-' + pm.key,
+      type: 'button',
+      title: '点击切换进度：未开始 → 进行中 → 已完成',
+      textContent: pm.label,
+      onclick: () => this._cycleProgress(t),
+    }));
+    tr.appendChild(pgTd);
+
+    // 操作
+    const opsTd = Utils.el('td', { className: 'xfx-tp-col-ops' });
+    const ops = Utils.el('div', { className: 'xfx-tp-ops' });
+    ops.appendChild(Utils.el('button', {
+      className: 'xfx-tp-op', type: 'button', textContent: '编辑',
+      onclick: () => this._startEdit(t),
+    }));
+    ops.appendChild(Utils.el('button', {
+      className: 'xfx-tp-op danger', type: 'button', textContent: '删除',
+      onclick: () => this._remove(t),
+    }));
+    opsTd.appendChild(ops);
+    tr.appendChild(opsTd);
+
+    return tr;
+  },
+
+  _isClipped(text) {
+    return String(text || '').length > 90;
+  },
+
+  _renderForm(t) {
+    const d = this._draft || {};
+    const isNew = !t;
+    const tr = Utils.el('tr', { className: 'xfx-tp-form' });
+
+    const td = Utils.el('td', { colspan: '7' });
+
+    const box = Utils.el('div', { className: 'xfx-tp-form-box' });
+    box.appendChild(Utils.el('div', {
+      className: 'xfx-tp-form-head',
+      textContent: isNew ? '新增选题' : '编辑选题',
+    }));
+
+    const grid = Utils.el('div', { className: 'xfx-tp-form-grid' });
+
+    const mkField = (label, key, opts) => {
+      const o = opts || {};
+      const field = Utils.el('div', { className: 'xfx-tp-field' + (o.wide ? ' wide' : '') });
+      field.appendChild(Utils.el('label', { className: 'xfx-tp-label', textContent: label }));
+      let input;
+      if (o.textarea) {
+        input = Utils.el('textarea', { className: 'xfx-tp-in xfx-tp-in-' + key, rows: String(o.rows || 4) });
+      } else if (o.select) {
+        input = Utils.el('select', { className: 'xfx-tp-in xfx-tp-in-' + key });
+        o.select.forEach(s => {
+          input.appendChild(Utils.el('option', { value: s.value, textContent: s.label }));
+        });
+      } else {
+        input = Utils.el('input', { className: 'xfx-tp-in xfx-tp-in-' + key, type: 'text' });
+      }
+      input.value = d[key] == null ? '' : d[key];
+      const syncDraft = () => {
+        // 防御：极端情况下（如渲染中途被外部替换）_draft 可能已被清空
+        if (!this._draft) this._draft = {};
+        this._draft[key] = input.value;
+      };
+      input.addEventListener('input', syncDraft);
+      input.addEventListener('change', syncDraft);
+      field.appendChild(input);
+      return field;
+    };
+
+    grid.appendChild(mkField('标题', 'title', { wide: true }));
+    grid.appendChild(mkField('超链接', 'url', { wide: true }));
+    grid.appendChild(mkField('来源', 'source'));
+    grid.appendChild(mkField('进度', 'progress', {
+      select: TOPIC_PROGRESS.map(p => ({ value: p.key, label: p.label })),
+    }));
+    grid.appendChild(mkField('截图文件名（多个用逗号分隔）', 'shotsText'));
+    grid.appendChild(mkField('分析', 'analysis', { textarea: true, rows: 5, wide: true }));
+
+    // 截图字段单独处理：草稿里存数组，表单里是逗号串
+    if (!this._draft) this._draft = {};
+    if (this._draft.shotsText === undefined) {
+      this._draft.shotsText = (Array.isArray(d.shots) ? d.shots : []).join(',');
+    }
+    const shotsInput = grid.querySelector('.xfx-tp-in-shotsText');
+    if (shotsInput) {
+      shotsInput.value = this._draft.shotsText || '';
+      shotsInput.addEventListener('input', () => {
+        if (!this._draft) this._draft = {};
+        this._draft.shotsText = shotsInput.value;
+      });
+    }
+
+    box.appendChild(grid);
+
+    const foot = Utils.el('div', { className: 'xfx-tp-form-foot' });
+    foot.appendChild(Utils.el('button', {
+      className: 'xfx-tp-btn ghost', type: 'button', textContent: '取消',
+      onclick: () => this._cancelEdit(),
+    }));
+    foot.appendChild(Utils.el('button', {
+      className: 'xfx-tp-btn primary', type: 'button', textContent: '保存',
+      onclick: () => {
+        if (this._draft && this._draft.shotsText !== undefined) {
+          this._draft.shots = String(this._draft.shotsText || '')
+            .split(/[,，、\n]/).map(s => s.trim()).filter(Boolean);
+        }
+        this._save();
+      },
+    }));
+    box.appendChild(foot);
+
+    td.appendChild(box);
+    tr.appendChild(td);
+    return tr;
+  },
+};
+
 /* ---------- ② 剧集 ---------- */
 const EpisodePanel = {
   render(projectId) {
@@ -2651,9 +3280,10 @@ const Views = {
     tabBar.innerHTML = '';
 
     const tabs = [
-      { id: 'release', name: '本期排期', icon: '🚀' },
+      { id: 'release', name: '发布排期', icon: '🚀' },
       { id: 'episodes', name: '剧集', icon: '🎬' },
       { id: 'crew', name: '相关人员', icon: '👥' },
+      { id: 'topics', name: '选题库', icon: '💡' },
     ];
 
     // 仅「总览」与小时日程视图显示；流水线总览/数据分析不显示
@@ -2727,6 +3357,7 @@ const Views = {
       // 非 IP 项目没有 xfx-ep-card，退化为常规剧集卡片
       episodes: '.xfx-ep-card, .episode-card, .episodes-section, .project-view',
       crew: '.xfx-crew-card',
+      topics: '.xfx-tp-card',
     };
     const sel = map[key];
     if (!sel) return;
@@ -2825,14 +3456,20 @@ const Views = {
     // v3.8.7：顶部改为「发布排期（两周） + 剧集 + 相关人员」三件套，月历降为可折叠区；
     // 仅「小福馨IP」专属，其他业务线不显示。
     if (IpScheduleBoard.isOwnerProject(project)) {
-      wrapper.appendChild(ReleaseBoard.render(project.id));
+      const tab = this.overviewTab || 'release';
 
-      const duo = Utils.el('div', { className: 'xfx-duo' });
-      duo.appendChild(EpisodePanel.render(project.id));
-      duo.appendChild(CrewPanel.render(project.id));
-      wrapper.appendChild(duo);
+      // v3.8.10：发布月历已下线（用户反馈与「发布排期」两周视图重复），
+      // 排期数据统一由「发布排期」维护；选题库与之并列，同样只在此项目出现。
+      if (tab === 'topics') {
+        wrapper.appendChild(TopicLibrary.render(project.id));
+      } else {
+        wrapper.appendChild(ReleaseBoard.render(project.id));
 
-      wrapper.appendChild(IpScheduleBoard.renderPanel());
+        const duo = Utils.el('div', { className: 'xfx-duo' });
+        duo.appendChild(EpisodePanel.render(project.id));
+        duo.appendChild(CrewPanel.render(project.id));
+        wrapper.appendChild(duo);
+      }
     }
 
     // 筛选栏（按剧集完结状态筛选，而非任务状态）
