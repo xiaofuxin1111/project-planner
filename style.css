@@ -3265,3 +3265,474 @@ ul, ol { list-style: none; }
 }
 
 
+
+/* ============================================================
+   小福馨IP · 总览三件套（v3.8.7）
+   发布排期 / 剧集 / 相关人员
+   ============================================================ */
+
+/* ---- 通用卡片骨架（三块共用标题行） ---- */
+.xfx-rel-card,
+.xfx-ep-card,
+.xfx-crew-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 12px 14px 14px;
+  margin-bottom: 12px;
+}
+.xfx-ep-card,
+.xfx-crew-card { margin-bottom: 0; }
+
+.xfx-rel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.xfx-rel-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 0;
+}
+.xfx-rel-hint {
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  margin-left: 2px;
+}
+.xfx-rel-count {
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--bg-tag);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+/* ---- 空状态 ---- */
+.xfx-rel-empty {
+  text-align: center;
+  padding: 26px 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.xfx-rel-empty.small { padding: 18px 8px; font-size: 12px; }
+.xfx-rel-empty-icon { font-size: 26px; margin-bottom: 6px; }
+.xfx-rel-empty-sub {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  margin-top: 5px;
+}
+
+/* ---- ① 未来两周排期列表 ---- */
+.xfx-rel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.xfx-rel-day {
+  display: flex;
+  gap: 10px;
+  padding: 7px 4px;
+  border-top: 1px dashed var(--border-light);
+}
+.xfx-rel-day:first-child { border-top: none; }
+
+.xfx-rel-date {
+  flex: 0 0 62px;
+  text-align: center;
+  padding-top: 2px;
+}
+.xfx-rel-date-main {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.xfx-rel-date-sub {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  margin-top: 2px;
+}
+.xfx-rel-date.today .xfx-rel-date-main { color: var(--color-project-a-deep); }
+.xfx-rel-date.today .xfx-rel-date-sub {
+  display: inline-block;
+  color: #fff;
+  background: var(--color-project-a);
+  border-radius: 999px;
+  padding: 0 6px;
+  font-weight: 600;
+}
+
+.xfx-rel-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.xfx-rel-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tag);
+  border: 1px solid transparent;
+  transition: all 0.15s;
+}
+.xfx-rel-item.clickable { cursor: pointer; }
+.xfx-rel-item.clickable:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-color);
+}
+.xfx-rel-item.no-link { cursor: default; opacity: 0.92; }
+
+.xfx-rel-item-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #9B9BA0;
+}
+.xfx-rel-item-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xfx-rel-item-status {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: #6B6B70;
+  background: #EFEDE9;
+}
+.xfx-rel-item-arrow {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  width: 10px;
+  text-align: center;
+}
+
+/* 状态配色与月历保持一致 */
+.xfx-rel-item.st-editing .xfx-rel-item-dot { background: var(--color-info); }
+.xfx-rel-item.st-editing .xfx-rel-item-status { color: #1565C0; background: #E3F2FD; }
+.xfx-rel-item.st-nocover .xfx-rel-item-dot { background: var(--color-conflict); }
+.xfx-rel-item.st-nocover .xfx-rel-item-status {
+  color: #C62828;
+  background: #FFEBEE;
+  border: 1px solid #EF9A9A;
+}
+.xfx-rel-item.st-ready .xfx-rel-item-dot { background: var(--color-cascade); }
+.xfx-rel-item.st-ready .xfx-rel-item-status { color: #E65100; background: #FFF3E0; }
+.xfx-rel-item.st-done .xfx-rel-item-dot { background: var(--color-success); }
+.xfx-rel-item.st-done .xfx-rel-item-status { color: #2E7D32; background: #E8F5E9; }
+
+/* 展开的关联剧集 */
+.xfx-rel-eps {
+  margin: 2px 0 4px 6px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--color-project-a);
+  background: #FDFAFB;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.xfx-rel-ep {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 3px 4px;
+  border-radius: 3px;
+  transition: background 0.15s;
+}
+.xfx-rel-ep:hover { background: var(--bg-hover); }
+.xfx-rel-ep-icon { font-size: 12px; }
+.xfx-rel-ep-name {
+  color: var(--text-primary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xfx-rel-ep-meta {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+/* ---- 下方并排两栏 ---- */
+.xfx-duo {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.xfx-duo > * { margin-bottom: 0; }
+
+/* ---- ② 剧集列表 ---- */
+.xfx-ep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 268px;
+  overflow-y: auto;
+}
+.xfx-ep-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 6px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.xfx-ep-row:hover { background: var(--bg-hover); }
+.xfx-ep-row.done { opacity: 0.66; }
+
+.xfx-ep-state {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: #1565C0;
+  background: #E3F2FD;
+}
+.xfx-ep-row.done .xfx-ep-state { color: #2E7D32; background: #E8F5E9; }
+
+.xfx-ep-main {
+  flex: 1;
+  min-width: 0;
+}
+.xfx-ep-name {
+  font-size: 12.5px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xfx-ep-sub {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  margin-top: 1px;
+}
+.xfx-ep-bar {
+  flex: 0 0 54px;
+  height: 4px;
+  background: var(--bg-tag);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.xfx-ep-fill {
+  height: 100%;
+  background: var(--color-project-a);
+  border-radius: 999px;
+  transition: width 0.25s;
+}
+.xfx-ep-fill.done { background: var(--color-success); }
+.xfx-ep-pct {
+  flex: 0 0 32px;
+  text-align: right;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 定位剧集时的高亮闪动 */
+@keyframes xfx-ep-flash-kf {
+  0%   { box-shadow: 0 0 0 0 rgba(232,146,159,0.75); }
+  70%  { box-shadow: 0 0 0 8px rgba(232,146,159,0); }
+  100% { box-shadow: 0 0 0 0 rgba(232,146,159,0); }
+}
+.xfx-ep-flash {
+  animation: xfx-ep-flash-kf 1.1s ease-out 2;
+  border-radius: var(--radius-md);
+}
+
+/* ---- ③ 相关人员 ---- */
+.xfx-crew-edit {
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  font-size: 11.5px;
+  padding: 3px 9px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.xfx-crew-edit:hover {
+  border-color: var(--color-project-a);
+  color: var(--color-project-a-deep);
+  background: var(--bg-hover);
+}
+
+.xfx-crew-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.xfx-crew-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary, var(--bg-card));
+}
+.xfx-crew-info { min-width: 0; }
+.xfx-crew-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xfx-crew-role {
+  font-size: 10.5px;
+  color: var(--color-project-a-deep);
+  margin-top: 1px;
+}
+.xfx-crew-avatar { font-size: 16px; }
+.xfx-crew-avatar.lg { font-size: 20px; }
+
+/* 编辑弹窗 */
+.modal-crew { max-width: 520px; }
+.xfx-crew-tip {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.7;
+  margin: 0 0 10px;
+}
+.xfx-crew-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.xfx-crew-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.xfx-crew-pick-row:hover { background: var(--bg-hover); }
+.xfx-crew-pick-row.on { background: var(--bg-tag); }
+.xfx-crew-cb { cursor: pointer; flex-shrink: 0; }
+.xfx-crew-pick-row .xfx-crew-name { flex: 0 0 74px; }
+.xfx-crew-role-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  padding: 4px 7px;
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-family: inherit;
+}
+.xfx-crew-role-input:focus {
+  outline: none;
+  border-color: var(--color-project-a);
+}
+.xfx-crew-role-input:disabled {
+  background: var(--bg-tag);
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+  /* 关键：disabled 的 input 不派发事件，会吞掉整行的点击。
+     关掉指针事件让点击穿透到父行，用户点哪儿都能勾选。 */
+  pointer-events: none;
+}
+.xfx-crew-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 12px;
+  margin-top: 10px;
+  border-top: 1px solid var(--border-light);
+}
+
+/* ---- 月历折叠条 ---- */
+.xfx-ips-collapsed {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg-card);
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 9px 14px;
+  margin-bottom: 12px;
+}
+.xfx-ips-collapsed-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.xfx-ips-collapsed-sub {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+.xfx-ips-collapsed-btn {
+  margin-left: auto;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  font-size: 11.5px;
+  padding: 3px 10px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.xfx-ips-collapsed-btn:hover {
+  border-color: var(--color-project-a);
+  color: var(--color-project-a-deep);
+  background: var(--bg-hover);
+}
+.xfx-ips-collapse-btn {
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 4px 9px;
+  transition: all 0.15s;
+}
+.xfx-ips-collapse-btn:hover {
+  border-color: var(--color-project-a);
+  color: var(--color-project-a-deep);
+  background: var(--bg-hover);
+}
+
+/* ---- 窄屏：并排两栏改为上下堆叠 ---- */
+@media (max-width: 900px) {
+  .xfx-duo { grid-template-columns: minmax(0, 1fr); }
+  .xfx-rel-date { flex: 0 0 54px; }
+  .xfx-rel-ep-meta { display: none; }
+}
