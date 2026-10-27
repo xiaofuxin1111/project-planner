@@ -3736,3 +3736,35 @@ ul, ol { list-style: none; }
   .xfx-rel-date { flex: 0 0 54px; }
   .xfx-rel-ep-meta { display: none; }
 }
+
+/* ---- v3.8.8 顶部功能区（替代原重复的项目/日程标签栏） ---- */
+.ov-tab {
+  padding: 8px 14px;
+  padding-right: 14px;   /* 覆盖 .tab 为删除按钮预留的 26px 右内距 */
+  gap: 5px;
+}
+.ov-tab .tab-ico { font-size: 13px; line-height: 1; }
+.ov-tab.disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.ov-tab.disabled:hover { background: transparent; }
+
+/* 顶栏空间紧张时，功能区先压缩、不挤掉右侧操作按钮 */
+.topbar .tab-bar {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.topbar-actions {
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+/* 中等宽度下隐藏按钮文字，只留图标，避免换行 */
+@media (max-width: 1180px) {
+  .topbar-actions .btn-text { display: none; }
+}
+@media (max-width: 780px) {
+  .ov-tab { padding: 7px 10px; font-size: 12px; }
+  .tab-add-window { display: none; }
+}

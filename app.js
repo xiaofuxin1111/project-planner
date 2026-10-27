@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.7';
+window.__APP_VERSION__ = 'v3.8.8';
 window.__APP_BUILD_DATE__ = '2026-10-27';
 
 /* ===== 配置常量 ===== */
@@ -2371,6 +2371,7 @@ const CrewPanel = {
 const Views = {
   currentView: 'hourly',  // schedule | hourly | gantt | analysis
   currentTab: 'p1',         // p1 | p2 | p3 | schedule_u1 | schedule_u2
+  overviewTab: 'release',   // v3.8.8 顶部功能区：release | episodes | crew
   calendarDate: new Date(),
   statusFilter: 'all',
   // 数据分析页：时间维度
@@ -2480,72 +2481,103 @@ const Views = {
   },
 
   // 渲染标签栏
+  // 顶部横向功能区（v3.8.8）
+  // 原「项目 / 日程窗口」标签栏与左侧边栏「工作任务 / 个人日程」完全重复，
+  // 故改为功能性视图入口：本期排期 / 剧集 / 相关人员。
   renderTabBar() {
     const tabBar = document.getElementById('tabBar');
     tabBar.innerHTML = '';
 
-    // v3.7.0 起：窗口 tab 改为读 cfg.scheduleWindows（多窗口化），不再硬编码前两位成员
-    const windows = Store.getScheduleWindows();
-    const windowColors = ['#88B4D4', '#A998C9', '#7BB3E0', '#F0B7B3', '#9DCFA8'];
     const tabs = [
-      ...Store.getProjects().map(p => ({ id: p.id, name: p.name, color: p.color, type: 'project' })),
-      ...windows.map((w, idx) => ({
-        id: 'window:' + w.id,
-        name: w.name,
-        color: w.color || windowColors[idx % windowColors.length],
-        type: 'window',
-        windowId: w.id,
-      })),
+      { id: 'release', name: '本期排期', icon: '🚀' },
+      { id: 'episodes', name: '剧集', icon: '🎬' },
+      { id: 'crew', name: '相关人员', icon: '👥' },
     ];
 
-    // 流水线总览/数据分析/每周复盘 不显示标签栏
+    // 仅「总览」与小时日程视图显示；流水线总览/数据分析不显示
     const showTabs = ['schedule', 'hourly'].includes(this.currentView);
-
     if (!showTabs) {
       tabBar.style.display = 'none';
       document.getElementById('addEpisodeBtn').style.display = this.currentView === 'schedule' ? '' : 'none';
       return;
     }
-
     tabBar.style.display = 'flex';
     document.getElementById('addEpisodeBtn').style.display = '';
 
+    // 只有「小福馨IP」有完整三件套；其它项目退化为「剧集」
+    const projId = this._currentProjectId();
+    const isIp = IpScheduleBoard.isOwnerProject(Store.getProject(projId));
+
+    // 非 IP 项目时若停留在 release/crew，自动纠正到唯一可用的「剧集」，
+    // 避免出现「高亮项却是禁用态」的错位。
+    let active = this.overviewTab || 'release';
+    if (!isIp && active !== 'episodes') active = 'episodes';
+
     tabs.forEach(tab => {
+      const disabled = !isIp && tab.id !== 'episodes';
       const el = Utils.el('div', {
-        className: 'tab' + (this.currentTab === tab.id ? ' active' : ''),
-        onclick: () => { this.currentTab = tab.id; this.render(); },
+        className: 'tab ov-tab' + (active === tab.id ? ' active' : '') + (disabled ? ' disabled' : ''),
+        title: disabled ? '该功能仅「小福馨IP」可用' : '',
+        onclick: () => {
+          if (disabled) {
+            Utils.showToast('「' + tab.name + '」目前仅「小福馨IP」支持', 'info');
+            return;
+          }
+          this.overviewTab = tab.id;
+          // 三个区块都属于「项目总览」：无论当前在小时日程 / 数据分析 / 甘特，
+          // 一律切回项目视图，否则点了没有落点。
+          if (this.currentView !== 'schedule' || String(this.currentTab).startsWith('window:')) {
+            this.currentView = 'schedule';
+            this.currentTab = projId;
+          }
+          this.render();
+          this._scrollToOverviewSection(tab.id);
+        },
       }, [
-        Utils.el('span', { className: 'tab-dot', style: { background: tab.color } }),
+        Utils.el('span', { className: 'tab-ico', textContent: tab.icon }),
         Utils.el('span', { textContent: tab.name }),
-        // 窗口 tab 增加删除按钮
-        tab.type === 'window' ? Utils.el('button', {
-          className: 'tab-remove',
-          title: '删除该日程窗口（至少保留 1 个）',
-          onclick: (e) => {
-            e.stopPropagation();
-            if (windows.length <= 1) {
-              Utils.showToast('至少保留 1 个日程窗口', 'warning');
-              return;
-            }
-            if (!confirm(`确认删除窗口「${tab.name}」？窗口里的日程数据不会删除，但窗口本身会消失。`)) return;
-            Store.removeScheduleWindow(tab.windowId);
-            if (this.currentTab === tab.id) {
-              this.currentTab = 'window:' + Store.getScheduleWindows()[0].id;
-            }
-            this.render();
-          },
-        }, '×') : null,
       ]);
       tabBar.appendChild(el);
     });
 
-    // 右侧：「+ 新建日程窗口」按钮
+    // 右侧保留「+ 新建日程窗口」：侧边栏提示文案指向它，删了会断掉入口
     const addBtn = Utils.el('button', {
       className: 'tab-add-window',
       title: '新建日程窗口（绑定一个团队成员）',
       onclick: () => Modals.showAddScheduleWindow(),
     }, '+ 新建日程窗口');
     tabBar.appendChild(addBtn);
+  },
+
+  // 当前处于哪个项目的总览（window:tab 时回退到第一个业务项目）
+  _currentProjectId() {
+    if (this.currentTab && this.currentTab.startsWith('window:')) {
+      const p = Store.getProjects()[0];
+      return p ? p.id : 'p1';
+    }
+    return this.currentTab || 'p1';
+  },
+
+  // 点击顶部功能区后滚动到对应区块
+  _scrollToOverviewSection(key) {
+    const map = {
+      release: '.xfx-rel-card',
+      // 非 IP 项目没有 xfx-ep-card，退化为常规剧集卡片
+      episodes: '.xfx-ep-card, .episode-card, .episodes-section, .project-view',
+      crew: '.xfx-crew-card',
+    };
+    const sel = map[key];
+    if (!sel) return;
+    setTimeout(() => {
+      const node = document.querySelector(sel);
+      if (node && node.scrollIntoView) {
+        node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      // 兜底：回到主内容顶部
+      const box = document.getElementById('viewContainer');
+      if (box) box.scrollTop = 0;
+    }, 80);
   },
 
   // 渲染主内容
