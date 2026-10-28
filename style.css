@@ -4322,3 +4322,199 @@ ul, ol { list-style: none; }
   transition: all 0.15s;
 }
 .xfx-tp-import:hover { background: #FFF4F6; }
+
+/* ============================================================
+   v3.8.12 发布排期：左右分栏（按天 + 两周）+ 状态汇总 + 字号放大
+   ============================================================ */
+
+/* ---- 状态汇总条 ---- */
+.xfx-rel-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.xfx-rel-strip-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--bg-tag);
+  border: 1px solid var(--border-light);
+  flex: 1 1 0;
+  min-width: 96px;
+}
+.xfx-rel-strip-cell.zero { opacity: 0.42; }
+.xfx-rel-strip-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #9B9BA0;
+}
+.xfx-rel-strip-label {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex: 1;
+}
+.xfx-rel-strip-num {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.xfx-rel-strip-cell.st-todo .xfx-rel-strip-dot { background: #9B9BA0; }
+.xfx-rel-strip-cell.st-editing { background: #E3F2FD; border-color: #90CAF9; }
+.xfx-rel-strip-cell.st-editing .xfx-rel-strip-dot { background: var(--color-info); }
+.xfx-rel-strip-cell.st-editing .xfx-rel-strip-num { color: #1565C0; }
+.xfx-rel-strip-cell.st-nocover { background: #FFEBEE; border-color: #EF9A9A; }
+.xfx-rel-strip-cell.st-nocover .xfx-rel-strip-dot { background: var(--color-conflict); }
+.xfx-rel-strip-cell.st-nocover .xfx-rel-strip-num { color: #C62828; }
+.xfx-rel-strip-cell.st-ready { background: #FFF3E0; border-color: #FFCC80; }
+.xfx-rel-strip-cell.st-ready .xfx-rel-strip-dot { background: var(--color-cascade); }
+.xfx-rel-strip-cell.st-ready .xfx-rel-strip-num { color: #E65100; }
+.xfx-rel-strip-cell.st-done { background: #E8F5E9; border-color: #A5D6A7; }
+.xfx-rel-strip-cell.st-done .xfx-rel-strip-dot { background: var(--color-success); }
+.xfx-rel-strip-cell.st-done .xfx-rel-strip-num { color: #2E7D32; }
+.xfx-rel-strip-empty {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  padding: 7px 0;
+}
+
+/* ---- 左右分栏 ---- */
+.xfx-rel-cols {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.82fr) minmax(0, 1.55fr);
+  gap: 14px;
+  align-items: start;
+}
+.xfx-rel-col {
+  min-width: 0;
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
+  background: #FDFCFA;
+  padding: 10px 12px 12px;
+}
+.xfx-rel-col.left { background: #FCFBF9; }
+.xfx-rel-col-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px dashed var(--border-light);
+}
+.xfx-rel-col-sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+
+/* 左栏按天：日期块收窄，与窄列匹配 */
+.xfx-rel-col.left .xfx-rel-gap { padding-left: 52px; }
+.xfx-rel-col.left .xfx-rel-date { flex: 0 0 52px; }
+.xfx-rel-col.left .xfx-rel-date-main { font-size: 12.5px; }
+.xfx-rel-col.left .xfx-rel-item-name { font-size: 12px; }
+.xfx-rel-col.left .xfx-rel-item-status { display: none; }
+
+/* 右栏两周：字号整体放大 */
+.xfx-rel-col.right .xfx-rel-cal-cell { min-height: 96px; padding: 6px 7px 7px; gap: 4px; }
+.xfx-rel-col.right .xfx-rel-cal-wd { font-size: 12px; padding: 3px 0; }
+.xfx-rel-col.right .xfx-rel-cal-day { font-size: 16px; }
+.xfx-rel-col.right .xfx-rel-cal-wk { font-size: 11px; }
+.xfx-rel-col.right .xfx-rel-cal-today { font-size: 10px; padding: 0 4px; }
+.xfx-rel-col.right .xfx-rel-cal-gap { font-size: 10.5px; padding: 1px 4px; }
+
+/* 条目改为两行：第一行名称，第二行状态标签 */
+.xfx-rel-col.right .xfx-rel-cal-chip {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 4px 6px;
+  border-left-width: 3px;
+  border-radius: 4px;
+}
+.xfx-rel-cal-chip-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.xfx-rel-col.right .xfx-rel-cal-chip-dot { margin-top: 5px; }
+.xfx-rel-col.right .xfx-rel-cal-chip-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: normal;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.xfx-rel-cal-chip-st {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 0 5px;
+  border-radius: 3px;
+  color: #6B6B70;
+  background: rgba(0,0,0,0.05);
+  white-space: nowrap;
+}
+.xfx-rel-cal-chip.st-editing .xfx-rel-cal-chip-st { color: #1565C0; background: #BBDEFB; }
+.xfx-rel-cal-chip.st-nocover .xfx-rel-cal-chip-st { color: #C62828; background: #FFCDD2; }
+.xfx-rel-cal-chip.st-ready .xfx-rel-cal-chip-st { color: #E65100; background: #FFE0B2; }
+.xfx-rel-cal-chip.st-done .xfx-rel-cal-chip-st { color: #2E7D32; background: #C8E6C9; }
+
+/* 图例字号放大 */
+.xfx-rel-col.right .xfx-rel-cal-legend { gap: 14px; margin-top: 10px; padding-top: 9px; }
+.xfx-rel-col.right .xfx-rel-cal-lg { font-size: 11.5px; }
+.xfx-rel-col.right .xfx-rel-cal-lg-dot { width: 9px; height: 9px; }
+
+/* ---- 响应式：窄屏回到上下堆叠，保留放大字号 ---- */
+@media (max-width: 1180px) {
+  .xfx-rel-cols { grid-template-columns: minmax(0, 1fr); }
+  .xfx-rel-col.left .xfx-rel-item-status { display: inline; }
+  .xfx-rel-col.left .xfx-rel-date { flex: 0 0 62px; }
+  .xfx-rel-col.left .xfx-rel-gap { padding-left: 62px; }
+}
+@media (max-width: 780px) {
+  .xfx-rel-strip-cell { flex: 1 1 44%; min-width: 0; padding: 6px 9px; }
+  .xfx-rel-strip-num { font-size: 15px; }
+  .xfx-rel-col { padding: 9px 8px 10px; }
+  .xfx-rel-cols { gap: 10px; }
+  .xfx-rel-col.right .xfx-rel-cal-week,
+  .xfx-rel-col.right .xfx-rel-cal-grid { gap: 3px; }
+  .xfx-rel-col.right .xfx-rel-cal-cell { min-height: 88px; padding: 3px 3px 4px; }
+  .xfx-rel-col.right .xfx-rel-cal-day { font-size: 13.5px; }
+  .xfx-rel-col.right .xfx-rel-cal-wk { display: none; }
+  /* 7 列在手机上极窄，条目改为纯色块 + 首字，不再显示完整文字 */
+  .xfx-rel-col.right .xfx-rel-cal-chip { padding: 2px 3px; border-left-width: 3px; gap: 2px; }
+  .xfx-rel-col.right .xfx-rel-cal-chip-dot { display: none; }
+  .xfx-rel-col.right .xfx-rel-cal-chip-name {
+    font-size: 10px;
+    line-height: 1.25;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    word-break: break-all;
+  }
+  .xfx-rel-cal-chip-st { display: none; }
+  .xfx-rel-col.right .xfx-rel-cal-gap { font-size: 9px; padding: 0 2px; }
+  .xfx-rel-col.right .xfx-rel-cal-legend { gap: 8px; }
+  .xfx-rel-col.right .xfx-rel-cal-lg { font-size: 10px; }
+}
