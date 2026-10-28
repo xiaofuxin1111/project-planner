@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.14';
+window.__APP_VERSION__ = 'v3.8.15';
 window.__APP_BUILD_DATE__ = '2026-10-28';
 
 /* ===== 内置云端配置（v3.8.11）=====
@@ -14,6 +14,12 @@ window.__APP_BUILD_DATE__ = '2026-10-28';
 
    留空时行为与旧版一致：首次打开弹配置向导，让用户手填。
    填上后：任何新设备打开即自动连上云端，只需输入一次邀请码。 */
+/* ===== 唯一团队邀请码（v3.8.15）=====
+   存的是邀请码的 SHA-256 摘要，不是明文，所以代码仓库里看不到真实口令。
+   校验方式：把用户输入算成摘要后比对，一致才放行；任何其它口令一律拒绝。
+   这样团队只有一个入口，不会再因为输错/自创口令而分裂出多份数据。 */
+const TEAM_ACCESS_SHA256 = 'd3396a811526fb5656eccaaf34bd811f302ae83cf90ab072017577dbeb8139d9';
+
 const BUILTIN_CLOUD = {
   url: 'https://jalhmhwqvblsxtobqxio.supabase.co',
   key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImphbGhtaHdxdmJsc3h0b2JxeGlvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgyNjYxNzIsImV4cCI6MjEwMzg0MjE3Mn0.EfUkqoVV231qocTLaj1BgW3H0ZYoGJ_jwnWpSepqiOM',
@@ -5817,14 +5823,84 @@ CREATE POLICY "workbench_delete" ON public.workbench
 const AuthGate = {
   CODE_KEY: 'teamflow_access_code',   // 邀请码保存在云端数据里（团队共享）
   KEY: 'teamflow_access_ok',
+  COOKIE_KEY: 'teamflow_access_ok',   // v3.8.15：与 localStorage 双写，降低被清除的概率
+  CODE_COOKIE: 'teamflow_code',
 
   // 读取当前生效的邀请码（来自 Store 数据，随云端同步共享给全团队）
   accessCode() {
     try { return (Store.data && Store.data.meta && Store.data.meta.accessCode) || ''; } catch (e) { return ''; }
   },
 
+  /* ---------- 持久化：localStorage + cookie 双写 ----------
+     只写 localStorage 时，换浏览器、无痕模式、Safari 自动清理、
+     域名不一致（aixiaofuxin.com / www.aixiaofuxin.com）都会导致掉登录。
+     同时写一份长期 cookie 作为兜底，任一命中即视为已登录。 */
+  _setCookie(name, value, days) {
+    try {
+      const d = new Date(Date.now() + days * 86400000).toUTCString();
+      // 同时兼容带 www 与不带 www 的域名
+      const host = location.hostname.replace(/^www\./, '');
+      document.cookie = `${name}=${encodeURIComponent(value)}; expires=${d}; path=/; domain=.${host}; SameSite=Lax`;
+      document.cookie = `${name}=${encodeURIComponent(value)}; expires=${d}; path=/; SameSite=Lax`;
+    } catch (e) { /* ignore */ }
+  },
+  _getCookie(name) {
+    try {
+      const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+      return m ? decodeURIComponent(m[1]) : '';
+    } catch (e) { return ''; }
+  },
+  _delCookie(name) {
+    try {
+      const host = location.hostname.replace(/^www\./, '');
+      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; domain=.${host}`;
+      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+    } catch (e) { /* ignore */ }
+  },
+
+  // 记住登录：localStorage + cookie 各写一份（有效期 365 天）
+  remember(code) {
+    try { localStorage.setItem(this.KEY, '1'); } catch (e) {}
+    this._setCookie(this.COOKIE_KEY, '1', 365);
+    if (code) {
+      try { localStorage.setItem('teamflow_access_code_local', String(code)); } catch (e) {}
+      this._setCookie(this.CODE_COOKIE, String(code), 365);
+    }
+  },
+
+  forget() {
+    try { localStorage.removeItem(this.KEY); } catch (e) {}
+    this._delCookie(this.COOKIE_KEY);
+    this._delCookie(this.CODE_COOKIE);
+  },
+
+  // 已登录：localStorage 或 cookie 任一命中
   passed() {
-    try { return localStorage.getItem(this.KEY) === '1'; } catch (e) { return false; }
+    try {
+      if (localStorage.getItem(this.KEY) === '1') return true;
+    } catch (e) {}
+    return this._getCookie(this.COOKIE_KEY) === '1';
+  },
+
+  // 本机记住的邀请码（用于掉登录时静默恢复，避免每次手输）
+  rememberedCode() {
+    let c = '';
+    try { c = localStorage.getItem('teamflow_access_code_local') || ''; } catch (e) {}
+    if (!c) c = this._getCookie(this.CODE_COOKIE);
+    return c || '';
+  },
+
+  // 唯一邀请码校验：把输入算成 SHA-256 后与内置摘要比对
+  async verifyUnique(code) {
+    const s = String(code || '').trim();
+    if (!s) return false;
+    if (!window.crypto || !crypto.subtle) {
+      // 只有 http 明文打开（非 HTTPS / 非 localhost）才会走到这里
+      throw new Error('当前环境不支持安全校验，请通过 HTTPS 访问本站');
+    }
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+    const hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+    return hex === TEAM_ACCESS_SHA256;
   },
 
   show(onPass) {
@@ -5836,8 +5912,9 @@ const AuthGate = {
     const step2 = this.renderIdentityStep(onPass, overlay);
     card.appendChild(step2);
 
-    // 默认模式：本地或已同步数据里有邀请码 → 「输入口令」；否则「首次设置」
-    let mode = (this.accessCode() || CloudSync.getLocalCode()) ? 'enter' : 'set';
+    // v3.8.15：邀请码已固定为团队唯一口令，永远只走「输入口令」，
+    // 不再出现「首次设置」入口（否则任何人都能造一个新口令，数据又分裂）。
+    let mode = 'enter';
     let step1 = null;
 
     const goIdentity = () => {
@@ -5859,7 +5936,7 @@ const AuthGate = {
     renderStep();
   },
 
-  // 老成员：输入已有邀请码进入（用「能否读到云端数据」来验证口令）
+  // 输入邀请码进入（v3.8.15：只认唯一口令，其它一律拒绝）
   _renderEnterStep(switchMode, goIdentity, card) {
     const errEl = Utils.el('div', { className: 'auth-err' });
     const input = Utils.el('input', {
@@ -5867,41 +5944,52 @@ const AuthGate = {
       placeholder: '请输入团队邀请码', autocomplete: 'off',
     });
     const btn = Utils.el('button', { className: 'btn btn-primary auth-btn', textContent: '进入工作台' });
+
+    const fail = (msg) => {
+      errEl.textContent = msg;
+      card.classList.remove('shake');
+      void card.offsetWidth;
+      card.classList.add('shake');
+      input.select();
+    };
+
     const submit = async () => {
       const code = input.value.trim();
-      if (!code) { errEl.textContent = '请输入邀请码'; return; }
+      if (!code) { fail('请输入邀请码'); return; }
       btn.disabled = true; btn.textContent = '验证中…';
-      CloudSync.setTeamCode(code);
       try {
-        const v = await CloudSync.verifyCode(code);
-        if (v.ok) {
-          if (v.state) { Store.data = v.state; Store.saveLocal(); }
-          try { localStorage.setItem(this.KEY, '1'); } catch (e) {}
-          goIdentity();
-        } else {
-          errEl.textContent = '邀请码不正确，请向团队管理员索取';
-          card.classList.remove('shake');
-          void card.offsetWidth;
-          card.classList.add('shake');
-          input.select();
+        // 先校验是不是团队唯一口令：不是就直接拦下，不再往下走
+        const ok = await this.verifyUnique(code);
+        if (!ok) {
+          fail('邀请码不正确，请向团队管理员索取正确的邀请码');
+          return;
         }
+        CloudSync.setTeamCode(code);
+        const v = await CloudSync.verifyCode(code);
+        // 口令正确即放行；读不到数据只是云端暂时为空，不该把人挡在外面
+        if (v.state) { Store.data = v.state; Store.saveLocal(); }
+        this.remember(code);   // localStorage + cookie 双写，长期记住
+        try { localStorage.setItem(this.KEY, '1'); } catch (e) {}
+        goIdentity();
+      } catch (e) {
+        fail('验证失败：' + (e && e.message ? e.message : '请检查网络'));
       } finally {
         btn.disabled = false; btn.textContent = '进入工作台';
       }
     };
     input.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
     btn.addEventListener('click', submit);
-    const toggle = Utils.el('button', {
-      className: 'auth-toggle',
-      style: { marginTop: '10px', fontSize: '12px', color: 'var(--text-secondary)', textDecoration: 'underline', cursor: 'pointer' },
-      textContent: '首次使用？设置团队邀请码',
-      onclick: () => switchMode('set'),
-    });
+
+    // v3.8.15：不再提供「首次使用？设置团队邀请码」入口，避免出现第二个口令
     return Utils.el('div', { className: 'auth-step' }, [
       Utils.el('div', { className: 'auth-logo', textContent: '🌸' }),
       Utils.el('div', { className: 'auth-title', textContent: '团队工作台' }),
       Utils.el('div', { className: 'auth-sub', textContent: '本工具仅限团队内部使用' }),
-      input, btn, errEl, toggle,
+      input, btn, errEl,
+      Utils.el('div', {
+        style: { marginTop: '10px', fontSize: '12px', color: 'var(--text-tertiary)', lineHeight: '1.6' },
+        textContent: '团队使用统一邀请码，其它口令无法进入',
+      }),
     ]);
   },
 
@@ -6222,10 +6310,27 @@ const App = {
       }, 500);
     };
 
+    // v3.8.15：三重判断 ——
+    // ① 已登录过 → 直接进
+    // ② 没登录但本机记住过正确口令 → 静默校验后自动进入，不用再手输
+    // ③ 都没有 → 才弹输入框
+    const trySilent = async () => {
+      const saved = AuthGate.rememberedCode();
+      if (!saved) return false;
+      const ok = await AuthGate.verifyUnique(saved);
+      if (!ok) return false;
+      CloudSync.setTeamCode(saved);
+      AuthGate.remember(saved);
+      return true;
+    };
+
     if (AuthGate.passed()) {
       startAfterLogin();
     } else {
-      AuthGate.show(startAfterLogin);
+      trySilent().then(ok => {
+        if (ok) { startAfterLogin(); }
+        else { AuthGate.show(startAfterLogin); }
+      }).catch(() => AuthGate.show(startAfterLogin));
     }
   },
 };
