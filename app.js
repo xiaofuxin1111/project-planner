@@ -3,8 +3,21 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.10';
+window.__APP_VERSION__ = 'v3.8.11';
 window.__APP_BUILD_DATE__ = '2026-10-28';
+
+/* ===== 内置云端配置（v3.8.11）=====
+   ⚠️ 只有这两项可以内置，邀请码绝对不要写在这里。
+     · SUPABASE_URL / SUPABASE_ANON_KEY 是「公开信息」，anon key 本来就随浏览器下发，
+       写进前端不增加风险（真正的权限由数据库 RLS + 邀请码 team_code 控制）。
+     · 邀请码（accessCode）仍然由团队约定、用户自己输入，不进入代码仓库。
+
+   留空时行为与旧版一致：首次打开弹配置向导，让用户手填。
+   填上后：任何新设备打开即自动连上云端，只需输入一次邀请码。 */
+const BUILTIN_CLOUD = {
+  url: '',   // 例：'https://abcdefgh.supabase.co'
+  key: '',   // 例：'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9....'（Project Settings → API → anon public）
+};
 
 /* ===== 配置常量 ===== */
 
@@ -250,8 +263,10 @@ const Utils = {
    删除通过「墓碑行」传播，clientId 用来抑制自己的回声。
    API 与 postgREST 完全兼容（Supabase 是 postgREST 鼻祖）。
 
-   ⚠️ 开源版说明：数据库连接信息不再硬编码，首次使用时会弹出配置向导，
-   配置保存在浏览器 localStorage，团队每个成员各自配置一次即可。 */
+   ⚠️ 数据库连接信息：优先读 BUILTIN_CLOUD（文件顶部常量）。
+   · 若已填写 → 任何新设备打开即自动连上，用户只需输入团队邀请码；
+   · 若留空   → 弹配置向导，由使用者在自己的浏览器里填一次（存 localStorage）。
+   邀请码永不写进代码：它由团队约定，通过 auth 弹窗输入一次后存在本机。 */
 const CloudSync = {
   TABLE: 'workbench',
   LEGACY_ROW_ID: 'state-v1',
@@ -269,18 +284,36 @@ const CloudSync = {
   enabled: typeof window !== 'undefined' && typeof window.supabase !== 'undefined',
 
   // 读取本地保存的 Supabase 连接配置
+  // v3.8.11：本地没有时，回落到代码内置的 BUILTIN_CLOUD，
+  // 这样新设备/新浏览器打开即可直连云端，不必再手填 URL 和 key。
   getConfig() {
+    const normalize = (u, k) => ({
+      url: String(u).trim().replace(/\/+$/, '').replace(/\/rest\/v1.*$/, ''),
+      key: String(k).trim(),
+    });
     try {
       const raw = localStorage.getItem(this.CONFIG_KEY);
-      if (!raw) return null;
-      const cfg = JSON.parse(raw);
-      if (cfg && cfg.url && cfg.key) {
-        // 容错：去掉误粘贴的 /rest/v1 后缀和尾部斜杠
-        const url = String(cfg.url).trim().replace(/\/+$/, '').replace(/\/rest\/v1.*$/, '');
-        return { url, key: String(cfg.key).trim() };
+      if (raw) {
+        const cfg = JSON.parse(raw);
+        if (cfg && cfg.url && cfg.key) {
+          // 容错：去掉误粘贴的 /rest/v1 后缀和尾部斜杠
+          return normalize(cfg.url, cfg.key);
+        }
       }
     } catch (e) { /* ignore */ }
+
+    // 内置配置兜底（同时回写 localStorage，后续读走快路径）
+    if (typeof BUILTIN_CLOUD !== 'undefined' && BUILTIN_CLOUD.url && BUILTIN_CLOUD.key) {
+      const cfg = normalize(BUILTIN_CLOUD.url, BUILTIN_CLOUD.key);
+      try { localStorage.setItem(this.CONFIG_KEY, JSON.stringify(cfg)); } catch (e) {}
+      return cfg;
+    }
     return null;
+  },
+
+  // 当前是否用的是内置配置（用于在配置弹窗/状态栏里提示）
+  isBuiltinConfig() {
+    return !!(typeof BUILTIN_CLOUD !== 'undefined' && BUILTIN_CLOUD.url && BUILTIN_CLOUD.key);
   },
 
   // 保存连接配置（开源版：用户自己填自己的 Supabase 项目）
@@ -354,8 +387,13 @@ const CloudSync = {
 
     const cfg = this.getConfig();
     if (!cfg) {
+      // v3.8.11：不要用配置弹窗把人拦在外面。
+      // 先把页面正常渲染出来（本机可用），再由使用者按需点「连接云端」。
       this.setStatus('offline');
-      Modals.showCloudConfig();
+      try {
+        if (typeof Views !== 'undefined' && Views.render) Views.render();
+      } catch (e) { /* ignore */ }
+      Utils.showToast('尚未配置云端数据库，当前为本机模式（点右上角 ☁️ 可连接）', 'info');
       return;
     }
 
@@ -4909,6 +4947,16 @@ const Modals = {
     const body = Utils.el('div', { className: 'modal-body' });
 
     const existing = CloudSync.getConfig();
+    // v3.8.11：若已内置团队配置，明确告诉使用者「不需要再填」
+    if (CloudSync.isBuiltinConfig() && existing) {
+      body.appendChild(Utils.el('div', {
+        style: {
+          fontSize: '12px', lineHeight: '1.7', color: '#2E7D32', background: '#E8F5E9',
+          border: '1px solid #A5D6A7', borderRadius: '6px', padding: '8px 10px', marginBottom: '10px',
+        },
+        innerHTML: `✅ 已内置团队云端配置（<b>${Utils.escape(existing.url)}</b>），正常情况下<b>不需要手动填写</b>。<br>直接关闭这个窗口、输入团队邀请码即可同步。只有在更换数据库时才需要改这里。`,
+      }));
+    }
     const SQL_TEXT = `CREATE TABLE IF NOT EXISTS public.workbench (
   id TEXT PRIMARY KEY,
   data JSONB NOT NULL,
