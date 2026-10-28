@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.15';
+window.__APP_VERSION__ = 'v3.8.16';
 window.__APP_BUILD_DATE__ = '2026-10-28';
 
 /* ===== 内置云端配置（v3.8.11）=====
@@ -5858,14 +5858,56 @@ const AuthGate = {
     } catch (e) { /* ignore */ }
   },
 
-  // 记住登录：localStorage + cookie 各写一份（有效期 365 天）
+  /* ---------- 第三重存储：IndexedDB ----------
+     清理软件对 IndexedDB 的覆盖不如 localStorage/cookie 彻底，
+     留作兜底，三者任一存活就能免登录。全部失败也不影响正常使用。 */
+  _db(kv) {
+    return new Promise(res => {
+      try {
+        const req = indexedDB.open('teamflow_kv', 1);
+        req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('kv')) req.result.createObjectStore('kv'); };
+        req.onerror = () => res(null);
+        req.onsuccess = () => {
+          const db = req.result;
+          try {
+            const tx = db.transaction('kv', 'readwrite');
+            const os = tx.objectStore('kv');
+            let out;
+            Object.keys(kv).forEach(k => {
+              if (kv[k] === undefined) os.get(k); else os.put(kv[k], k);
+            });
+            // 读取场景
+            if (Object.keys(kv).some(k => kv[k] === undefined)) {
+              const keys = Object.keys(kv).filter(k => kv[k] === undefined);
+              const gets = keys.map(k => os.get(k));
+              tx.oncomplete = () => {
+                const o = {};
+                keys.forEach((k, i) => { o[k] = gets[i].result || ''; });
+                db.close(); res(o);
+              };
+            } else {
+              tx.oncomplete = () => { db.close(); res(true); };
+            }
+            tx.onerror = () => { db.close(); res(null); };
+          } catch (e) { try { db.close(); } catch (_) {} res(null); }
+        };
+      } catch (e) { res(null); }
+    });
+  },
+
+  async _dbSet(k, v) { try { await this._db({ [k]: v }); } catch (e) {} },
+  async _dbGet(k) { try { const r = await this._db({ [k]: undefined }); return (r && r[k]) || ''; } catch (e) { return ''; } },
+
+  // 记住登录：localStorage + cookie + IndexedDB 三写
   remember(code) {
     try { localStorage.setItem(this.KEY, '1'); } catch (e) {}
     this._setCookie(this.COOKIE_KEY, '1', 365);
     if (code) {
       try { localStorage.setItem('teamflow_access_code_local', String(code)); } catch (e) {}
       this._setCookie(this.CODE_COOKIE, String(code), 365);
+      this._dbSet('code', String(code));
     }
+    this._dbSet('ok', '1');
   },
 
   forget() {
@@ -5880,6 +5922,22 @@ const AuthGate = {
       if (localStorage.getItem(this.KEY) === '1') return true;
     } catch (e) {}
     return this._getCookie(this.COOKIE_KEY) === '1';
+  },
+
+  /* 生成「登录链接」：清理软件把存储清光时，点收藏的这个链接可直接进入。
+     链接里带明文口令，所以只建议在本人设备上收藏，不要外传。 */
+  buildLoginLink(code) {
+    const c = String(code || this.rememberedCode() || '').trim();
+    if (!c) return null;
+    return location.origin + location.pathname + '?code=' + encodeURIComponent(c);
+  },
+
+  // 从 URL 读取口令（?code=xxx），命中即静默登录
+  codeFromUrl() {
+    try {
+      const m = location.search.match(/[?&]code=([^&]+)/);
+      return m ? decodeURIComponent(m[1]) : '';
+    } catch (e) { return ''; }
   },
 
   // 本机记住的邀请码（用于掉登录时静默恢复，避免每次手输）
@@ -6249,6 +6307,20 @@ const App = {
       membersEditBtn.addEventListener('click', () => AuthGate.showMembersEditor());
     }
 
+    // v3.8.16：生成「登录链接」——清理缓存后点收藏链接即可直接进，无需再输口令
+    const loginLinkBtn = document.getElementById('loginLinkBtn');
+    if (loginLinkBtn) {
+      loginLinkBtn.addEventListener('click', () => {
+        const link = AuthGate.buildLoginLink();
+        if (!link) { Utils.showToast('还没记住邀请码，请先输入一次', 'warning'); return; }
+        const done = () => Utils.showToast('登录链接已复制，收藏它即可免输邀请码', 'success');
+        const fail = () => Utils.showToast('复制失败，请手动复制：' + link, 'warning');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(link).then(done, fail);
+        } else fail();
+      });
+    }
+
     // 项目编辑（sidebar「工作任务」标题旁的 ✏️ 按钮）
     const editProjectsBtn = document.getElementById('editProjectsBtn');
     if (editProjectsBtn) {
@@ -6315,12 +6387,16 @@ const App = {
     // ② 没登录但本机记住过正确口令 → 静默校验后自动进入，不用再手输
     // ③ 都没有 → 才弹输入框
     const trySilent = async () => {
-      const saved = AuthGate.rememberedCode();
+      // localStorage / cookie 没记住时，再翻 IndexedDB 兜底
+      let saved = AuthGate.rememberedCode();
+      if (!saved) saved = await AuthGate._dbGet('code');
+      // 最后看 URL 上有没有带口令（收藏的登录链接）
+      if (!saved) saved = AuthGate.codeFromUrl();
       if (!saved) return false;
       const ok = await AuthGate.verifyUnique(saved);
       if (!ok) return false;
       CloudSync.setTeamCode(saved);
-      AuthGate.remember(saved);
+      AuthGate.remember(saved);   // 顺手把三处存储重新补齐
       return true;
     };
 
