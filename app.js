@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.13';
+window.__APP_VERSION__ = 'v3.8.14';
 window.__APP_BUILD_DATE__ = '2026-10-28';
 
 /* ===== 内置云端配置（v3.8.11）=====
@@ -15,8 +15,8 @@ window.__APP_BUILD_DATE__ = '2026-10-28';
    留空时行为与旧版一致：首次打开弹配置向导，让用户手填。
    填上后：任何新设备打开即自动连上云端，只需输入一次邀请码。 */
 const BUILTIN_CLOUD = {
-  url: '',   // 例：'https://abcdefgh.supabase.co'
-  key: '',   // 例：'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9....'（Project Settings → API → anon public）
+  url: 'https://jalhmhwqvblsxtobqxio.supabase.co',
+  key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImphbGhtaHdxdmJsc3h0b2JxeGlvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgyNjYxNzIsImV4cCI6MjEwMzg0MjE3Mn0.EfUkqoVV231qocTLaj1BgW3H0ZYoGJ_jwnWpSepqiOM',
 };
 
 /* ===== 配置常量 ===== */
