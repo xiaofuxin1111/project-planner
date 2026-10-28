@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.9.0';
+window.__APP_VERSION__ = 'v3.9.1';
 window.__APP_BUILD_DATE__ = '2026-10-28';
 
 /* ===== 内置云端配置（v3.8.11）=====
@@ -706,6 +706,17 @@ const CloudSync = {
       else if (rid.indexOf('ipschedule:') === 0) {
         const ym = rid.slice(11);
         d.ipSchedules = (d.ipSchedules && typeof d.ipSchedules === 'object') ? d.ipSchedules : {};
+        // v3.9.1：墓碑必须优先处理。
+        // 整月清空时云端留下的是 {deleted:true}，若走下面的 LWW 分支，
+        // 这个墓碑会被当成「新数据」写进本地，「已删除」的月份就会在界面上复活。
+        if (data.deleted) {
+          if (d.ipSchedules[ym] && ((d.ipSchedules[ym].updatedAt || '') <= (data.updatedAt || ''))) {
+            delete d.ipSchedules[ym];
+            delete snap[rid];
+            note(data.updatedBy);
+          }
+          return;
+        }
         const local = d.ipSchedules[ym];
         const remoteTs = data.updatedAt || '';
         const localTs = (local && local.updatedAt) || '';
@@ -1880,7 +1891,7 @@ const IpScheduleBoard = {
     Views.render();
   },
 
-  /* v3.9.0：排期条目的统一写入口，支撑「备注」与「改期」。
+  /* v3.9.1：排期条目的统一写入口，支撑「备注」与「改期」。
      origDate/id 定位原条目；patch = { date, name, status, note }
      跨月改期时会先从原日期摘掉再写进新日期，并分别对两个月做清理提交。 */
   upsertItem(origDate, id, patch) {
@@ -2090,7 +2101,7 @@ const IpScheduleBoard = {
     row.appendChild(Utils.el('span', { className: 'xfx-ips-item-dot' }));
     row.appendChild(Utils.el('span', { className: 'xfx-ips-item-name', textContent: it.name }));
     row.appendChild(Utils.el('span', { className: 'xfx-ips-item-status', textContent: st.label }));
-    // v3.9.0：备注（月历面板折叠在总览里，这里保持一致的数据结构，备注不丢）
+    // v3.9.1：备注（月历面板折叠在总览里，这里保持一致的数据结构，备注不丢）
     if (noteTxt) row.appendChild(Utils.el('span', { className: 'xfx-ips-item-note', textContent: '💬 ' + noteTxt }));
     row.appendChild(Utils.el('button', {
       className: 'xfx-ips-item-del', textContent: '×', title: '删除这条排期',
@@ -2113,7 +2124,7 @@ const IpScheduleBoard = {
     this.STATUS_LIST.forEach(s => sel.appendChild(Utils.el('option', { value: s.key, textContent: s.label })));
     sel.value = st.key;
 
-    // v3.9.0：备注（与两周视图共用同一字段，任一处填写都会同步）
+    // v3.9.1：备注（与两周视图共用同一字段，任一处填写都会同步）
     const noteInput = Utils.el('input', {
       className: 'xfx-ips-note-input', type: 'text', maxlength: '200',
       placeholder: '备注：一句话写清卡点 / 待跟进',
@@ -2416,7 +2427,7 @@ const ReleaseBoard = {
           // v3.8.12：格内明确标注状态文字，不再只靠颜色
           Utils.el('span', { className: 'xfx-rel-cal-chip-st', textContent: stLabel }),
         ];
-        // v3.9.0：备注 —— 一句话写清卡点/待跟进事项，直接显示在格子里的条目下方
+        // v3.9.1：备注 —— 一句话写清卡点/待跟进事项，直接显示在格子里的条目下方
         if (note) {
           bodyKids.push(Utils.el('span', { className: 'xfx-rel-cal-chip-note', textContent: note }));
         }
@@ -2429,7 +2440,7 @@ const ReleaseBoard = {
           Utils.el('span', { className: 'xfx-rel-cal-chip-dot' }),
           Utils.el('span', { className: 'xfx-rel-cal-chip-body' }, bodyKids),
         ]);
-        // v3.9.0：点击条目打开编辑弹窗（备注、状态、改期、删条都在里面）
+        // v3.9.1：点击条目打开编辑弹窗（备注、状态、改期、删条都在里面）
         chip.classList.add('editable');
         chip.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -2439,7 +2450,7 @@ const ReleaseBoard = {
       });
       cell.appendChild(bodyEl);
 
-      // v3.9.0：每格一个「＋」，补回被月历下线带走的录入入口
+      // v3.9.1：每格一个「＋」，补回被月历下线带走的录入入口
       cell.appendChild(Utils.el('button', {
         className: 'xfx-rel-cal-add', textContent: '＋',
         title: `在 ${day.label} 新增一条发布排期`,
@@ -2466,7 +2477,7 @@ const ReleaseBoard = {
   },
 
   /* ============================================================
-     v3.9.0：排期编辑弹窗（名称 / 状态 / 备注 / 日期 / 删除 / 跳剧集）
+     v3.9.1：排期编辑弹窗（名称 / 状态 / 备注 / 日期 / 删除 / 跳剧集）
      ------------------------------------------------------------
      备注字段的用途：一句话写清这条视频当前卡在哪、要跟进什么，
      例如「封面等设计返图，周四前催一下」「等客户确认口播稿」。
