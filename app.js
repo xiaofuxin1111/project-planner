@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.12';
+window.__APP_VERSION__ = 'v3.8.13';
 window.__APP_BUILD_DATE__ = '2026-10-28';
 
 /* ===== 内置云端配置（v3.8.11）=====
@@ -373,8 +373,39 @@ const CloudSync = {
   },
 
   // 初始化：读取配置 → 匿名登录 → 迁移旧数据 → 拉全量逐条合并 → 推本地差异 → 开 5 秒轮询
+  // v3.8.13：支持用「配置链接」自动配置云端。
+  // 打开 https://你的域名/?cfg=<编码> 即自动写入配置，之后所有页面都不再需要手填。
+  applyConfigFromUrl() {
+    try {
+      const m = location.search.match(/[?&]cfg=([^&]+)/);
+      if (!m) return false;
+      const raw = decodeURIComponent(m[1]);
+      const json = decodeURIComponent(escape(atob(raw)));   // 兼容中文/特殊字符
+      const cfg = JSON.parse(json);
+      if (!cfg || !cfg.url || !cfg.key) return false;
+      this.setConfig(cfg.url, cfg.key);
+      return true;
+    } catch (e) {
+      console.warn('配置链接解析失败：', e);
+      return false;
+    }
+  },
+
+  // 生成配置链接（给已配置好的设备用，复制后发给自己/同事即可免填）
+  buildConfigLink() {
+    const cfg = this.getConfig();
+    if (!cfg) return null;
+    try {
+      const enc = btoa(unescape(encodeURIComponent(JSON.stringify(cfg))));
+      const base = location.origin + location.pathname;
+      return base + '?cfg=' + encodeURIComponent(enc);
+    } catch (e) { return null; }
+  },
+
   async init(onRemoteChange) {
     this.onRemoteChange = onRemoteChange;
+    // 最优先：尝试从 URL 的配置链接写入（新设备扫码/点开链接即完成配置）
+    this.applyConfigFromUrl();
     try {
       this.clientId = localStorage.getItem('teamflow_client_id');
       if (!this.clientId) {
@@ -5087,6 +5118,35 @@ CREATE POLICY "workbench_delete" ON public.workbench
       className: 'btn btn-ghost', textContent: '跳过（仅本机使用）',
       onclick: () => { this.close(); Utils.showToast('未连接云端，数据仅保存在本机', 'info'); },
     }));
+    // v3.8.13：已配置时，提供「复制配置」「生成配置链接」，免去以后每台设备都要手填
+    if (existing) {
+      const copyVal = (text, okMsg) => {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(
+            () => Utils.showToast(okMsg, 'success'),
+            () => Utils.showToast('复制失败，请手动选择复制', 'warning')
+          );
+        } else {
+          Utils.showToast('当前浏览器不支持一键复制，请手动选择', 'warning');
+        }
+      };
+      footer.appendChild(Utils.el('button', {
+        className: 'btn btn-ghost',
+        textContent: '📋 复制配置',
+        title: '把 URL 和 key 复制成一段文本，可发给他人或保存备用',
+        onclick: () => copyVal(JSON.stringify(CloudSync.getConfig(), null, 2), '配置已复制'),
+      }));
+      footer.appendChild(Utils.el('button', {
+        className: 'btn btn-ghost',
+        textContent: '🔗 配置链接',
+        title: '生成一个链接，新设备打开它即自动完成配置，不用再手填',
+        onclick: () => {
+          const link = CloudSync.buildConfigLink();
+          if (!link) { Utils.showToast('还没有可用的配置', 'warning'); return; }
+          copyVal(link, '配置链接已复制：新设备打开它即可自动配置');
+        },
+      }));
+    }
     footer.appendChild(Utils.el('button', {
       className: 'btn btn-danger', textContent: '清除配置', title: '清除已保存的连接配置',
       onclick: () => {
