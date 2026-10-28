@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.18';
+window.__APP_VERSION__ = 'v3.9.0';
 window.__APP_BUILD_DATE__ = '2026-10-28';
 
 /* ===== 内置云端配置（v3.8.11）=====
@@ -1880,24 +1880,52 @@ const IpScheduleBoard = {
     Views.render();
   },
 
-  commitEdit(dateStr, id, name, status) {
-    const nm = String(name || '').trim();
-    if (!nm) { this._editing = null; Views.render(); return; }
-    const m = Store.getIpScheduleMonth(dateStr.slice(0, 7));
-    if (!Array.isArray(m.days[dateStr])) m.days[dateStr] = [];
+  /* v3.9.0：排期条目的统一写入口，支撑「备注」与「改期」。
+     origDate/id 定位原条目；patch = { date, name, status, note }
+     跨月改期时会先从原日期摘掉再写进新日期，并分别对两个月做清理提交。 */
+  upsertItem(origDate, id, patch) {
+    const nm = String(patch.name || '').trim();
+    if (!nm) { this._editing = null; Views.render(); return false; }
+    // 上限与输入框 maxlength 保持一致，防止绕过前端粘贴超长内容撑爆格子
+    const note = String(patch.note || '').trim().slice(0, 200);
+    const status = patch.status || 'todo';
+    const newDate = patch.date || origDate;
+
+    let rec = null;
     if (id) {
-      const exist = m.days[dateStr].find(x => x.id === id);
-      if (exist) { exist.name = nm; exist.status = status; }
-    } else {
-      m.days[dateStr].push({
-        id: 'ips_' + Utils.uid(),
-        name: nm,
-        status: status || 'todo',
-      });
+      const om = Store.getIpScheduleMonth(origDate.slice(0, 7));
+      const arr = Array.isArray(om.days[origDate]) ? om.days[origDate] : [];
+      const idx = arr.findIndex(x => x.id === id);
+      if (idx >= 0) {
+        rec = arr[idx];
+        if (newDate !== origDate) arr.splice(idx, 1);
+      }
     }
+
+    const m = Store.getIpScheduleMonth(newDate.slice(0, 7));
+    if (!Array.isArray(m.days[newDate])) m.days[newDate] = [];
+    if (rec) {
+      rec.name = nm; rec.status = status; rec.note = note;
+      if (newDate !== origDate) m.days[newDate].push(rec);
+    } else {
+      m.days[newDate].push({ id: 'ips_' + Utils.uid(), name: nm, status: status, note: note });
+    }
+
     this._editing = null;
-    this._commit(dateStr);
+    this._commit(origDate);
+    if (newDate !== origDate) this._commit(newDate);
     Views.render();
+    return true;
+  },
+
+  // 只读取某天的某条排期（不会惰性创建月份对象，避免取消编辑后留下空月）
+  findItem(dateStr, id) {
+    if (!id) return null;
+    return (Store.getIpScheduleDay(dateStr) || []).find(x => x.id === id) || null;
+  },
+
+  commitEdit(dateStr, id, name, status, note) {
+    return this.upsertItem(dateStr, id, { date: dateStr, name: name, status: status, note: note });
   },
 
   removeItem(dateStr, id) {
@@ -2053,14 +2081,17 @@ const IpScheduleBoard = {
     const ed = this._editing;
     if (ed && ed.date === ds && ed.id === it.id) return this.renderForm(ds, it);
 
+    const noteTxt = String(it.note || '').trim();
     const row = Utils.el('div', {
-      className: 'xfx-ips-item st-' + st.key,
-      title: '点击编辑',
+      className: 'xfx-ips-item st-' + st.key + (noteTxt ? ' has-note' : ''),
+      title: noteTxt ? `点击编辑\n💬 ${noteTxt}` : '点击编辑',
       onclick: (e) => { e.stopPropagation(); this.startEdit(ds, it.id); },
     });
     row.appendChild(Utils.el('span', { className: 'xfx-ips-item-dot' }));
     row.appendChild(Utils.el('span', { className: 'xfx-ips-item-name', textContent: it.name }));
     row.appendChild(Utils.el('span', { className: 'xfx-ips-item-status', textContent: st.label }));
+    // v3.9.0：备注（月历面板折叠在总览里，这里保持一致的数据结构，备注不丢）
+    if (noteTxt) row.appendChild(Utils.el('span', { className: 'xfx-ips-item-note', textContent: '💬 ' + noteTxt }));
     row.appendChild(Utils.el('button', {
       className: 'xfx-ips-item-del', textContent: '×', title: '删除这条排期',
       onclick: (e) => { e.stopPropagation(); this.removeItem(ds, it.id); },
@@ -2082,16 +2113,25 @@ const IpScheduleBoard = {
     this.STATUS_LIST.forEach(s => sel.appendChild(Utils.el('option', { value: s.key, textContent: s.label })));
     sel.value = st.key;
 
-    const commit = () => this.commitEdit(ds, item ? item.id : null, input.value, sel.value);
+    // v3.9.0：备注（与两周视图共用同一字段，任一处填写都会同步）
+    const noteInput = Utils.el('input', {
+      className: 'xfx-ips-note-input', type: 'text', maxlength: '200',
+      placeholder: '备注：一句话写清卡点 / 待跟进',
+    });
+    noteInput.value = item ? (item.note || '') : '';
+
+    const commit = () => this.commitEdit(ds, item ? item.id : null, input.value, sel.value, noteInput.value);
     const onKey = (e) => {
       if (e.key === 'Enter') { e.preventDefault(); commit(); }
       else if (e.key === 'Escape') { e.preventDefault(); this.cancelEdit(); }
     };
     input.addEventListener('keydown', onKey);
     sel.addEventListener('keydown', onKey);
+    noteInput.addEventListener('keydown', onKey);
 
     form.appendChild(input);
     form.appendChild(sel);
+    form.appendChild(noteInput);
     form.appendChild(Utils.el('button', {
       className: 'xfx-ips-btn ok', textContent: '✓', title: '保存',
       onclick: (e) => { e.stopPropagation(); commit(); },
@@ -2365,25 +2405,46 @@ const ReleaseBoard = {
       day.items.forEach(it => {
         const key = it.status || 'todo';
         const stLabel = IpStatusMeta.label(it.status);
+        const note = String(it.note || '').trim();
+        const bodyKids = [
+          // data-initial：手机端格子只有 44px 宽，用首字做色块标签（见 CSS 媒体查询）
+          Utils.el('span', {
+            className: 'xfx-rel-cal-chip-name',
+            textContent: it.name,
+            'data-initial': String(it.name || '?').trim().charAt(0) || '?',
+          }),
+          // v3.8.12：格内明确标注状态文字，不再只靠颜色
+          Utils.el('span', { className: 'xfx-rel-cal-chip-st', textContent: stLabel }),
+        ];
+        // v3.9.0：备注 —— 一句话写清卡点/待跟进事项，直接显示在格子里的条目下方
+        if (note) {
+          bodyKids.push(Utils.el('span', { className: 'xfx-rel-cal-chip-note', textContent: note }));
+        }
         const chip = Utils.el('div', {
-          className: 'xfx-rel-cal-chip st-' + key,
-          title: `${it.name} · ${stLabel}`,
+          className: 'xfx-rel-cal-chip st-' + key + (note ? ' has-note' : ''),
+          title: note
+            ? `${it.name} · ${stLabel}\n💬 ${note}\n（点击可编辑名称/状态/备注）`
+            : `${it.name} · ${stLabel}\n（点击可编辑，或补一句备注说明卡点）`,
         }, [
           Utils.el('span', { className: 'xfx-rel-cal-chip-dot' }),
-          Utils.el('span', { className: 'xfx-rel-cal-chip-body' }, [
-            Utils.el('span', { className: 'xfx-rel-cal-chip-name', textContent: it.name }),
-            // v3.8.12：格内明确标注状态文字，不再只靠颜色
-            Utils.el('span', { className: 'xfx-rel-cal-chip-st', textContent: stLabel }),
-          ]),
+          Utils.el('span', { className: 'xfx-rel-cal-chip-body' }, bodyKids),
         ]);
-        const eps = this.matchEpisodes(projectId, it.name);
-        if (eps.length) {
-          chip.classList.add('linkable');
-          chip.addEventListener('click', () => EpisodeFocus.go(eps[0].id));
-        }
+        // v3.9.0：点击条目打开编辑弹窗（备注、状态、改期、删条都在里面）
+        chip.classList.add('editable');
+        chip.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.openEditor(projectId, day.date, it.id);
+        });
         bodyEl.appendChild(chip);
       });
       cell.appendChild(bodyEl);
+
+      // v3.9.0：每格一个「＋」，补回被月历下线带走的录入入口
+      cell.appendChild(Utils.el('button', {
+        className: 'xfx-rel-cal-add', textContent: '＋',
+        title: `在 ${day.label} 新增一条发布排期`,
+        onclick: (e) => { e.stopPropagation(); this.openEditor(projectId, day.date, null); },
+      }));
 
       if (has) prevReleaseIdx = i;
       body.appendChild(cell);
@@ -2402,6 +2463,139 @@ const ReleaseBoard = {
     wrap.appendChild(legend);
 
     return wrap;
+  },
+
+  /* ============================================================
+     v3.9.0：排期编辑弹窗（名称 / 状态 / 备注 / 日期 / 删除 / 跳剧集）
+     ------------------------------------------------------------
+     备注字段的用途：一句话写清这条视频当前卡在哪、要跟进什么，
+     例如「封面等设计返图，周四前催一下」「等客户确认口播稿」。
+     两周视图格子窄，备注最多两行截断显示，全文在弹窗里编辑查看。
+     ============================================================ */
+  openEditor(projectId, dateStr, itemId) {
+    const item = itemId ? IpScheduleBoard.findItem(dateStr, itemId) : null;
+    const isNew = !item;
+    const d = Utils.parseDate(dateStr);
+    const wk = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d ? d.getDay() : 0];
+    const titleTxt = (d ? (d.getMonth() + 1) + '月' + d.getDate() + '日' : dateStr) + '（' + wk + '）';
+
+    Modals.close();
+    const overlay = Utils.el('div', {
+      className: 'modal-overlay',
+      onclick: (e) => { if (e.target === overlay) Modals.close(); },
+    });
+    const modal = Utils.el('div', { className: 'modal modal-rel' });
+    modal.appendChild(Utils.el('div', { className: 'modal-header' }, [
+      Utils.el('div', { className: 'modal-title', textContent: (isNew ? '🚀 新增发布排期 · ' : '✏️ 编辑发布排期 · ') + titleTxt }),
+      Utils.el('button', { className: 'modal-close', textContent: '×', onclick: () => Modals.close() }),
+    ]));
+    const body = Utils.el('div', { className: 'modal-body xfx-rel-form' });
+
+    const dateInput = Utils.el('input', { type: 'date', className: 'xfx-rel-f-date' });
+    dateInput.value = dateStr;
+
+    const nameInput = Utils.el('input', {
+      type: 'text', className: 'xfx-rel-f-name', maxlength: '60',
+      placeholder: '视频名称（带上剧集名才能自动关联到剧集）',
+    });
+    nameInput.value = item ? (item.name || '') : '';
+
+    const sel = Utils.el('select', { className: 'xfx-rel-f-status' });
+    IpScheduleBoard.STATUS_LIST.forEach(s => sel.appendChild(Utils.el('option', { value: s.key, textContent: s.label })));
+    sel.value = (item && item.status) || 'todo';
+
+    // 备注：多行输入，Ctrl/Cmd + Enter 直接保存
+    const noteInput = Utils.el('textarea', {
+      className: 'xfx-rel-f-note', rows: '3', maxlength: '200',
+      placeholder: '一句话写清卡点 / 待跟进事项。例：封面等设计返图，周四前催一下',
+    });
+    noteInput.value = item ? (item.note || '') : '';
+
+    const row = (labelText, ctrl) => Utils.el('label', { className: 'xfx-rel-f-row' }, [
+      Utils.el('span', { className: 'xfx-rel-f-label', textContent: labelText }),
+      ctrl,
+    ]);
+    body.appendChild(row('排期日期', dateInput));
+    body.appendChild(row('视频名称', nameInput));
+    body.appendChild(row('当前状态', sel));
+    body.appendChild(row('备注', noteInput));
+    body.appendChild(Utils.el('div', {
+      className: 'xfx-rel-f-tip',
+      textContent: '备注会显示在日历格子里这条视频的下方，方便一眼看出卡在哪。',
+    }));
+
+    // 关联剧集（名称互相包含即匹配）
+    const linked = Utils.el('div', { className: 'xfx-rel-f-link' });
+    const refreshLink = () => {
+      linked.innerHTML = '';
+      const eps = this.matchEpisodes(projectId, nameInput.value);
+      if (eps.length) {
+        linked.appendChild(Utils.el('span', { className: 'xfx-rel-f-link-txt', textContent: '已关联剧集：' + eps[0].name }));
+        linked.appendChild(Utils.el('button', {
+          className: 'xfx-rel-f-link-btn', textContent: '🎬 保存并跳转',
+          onclick: (e) => {
+            e.preventDefault();
+            if (!save()) return;
+            EpisodeFocus.go(eps[0].id);
+          },
+        }));
+      } else {
+        linked.appendChild(Utils.el('span', {
+          className: 'xfx-rel-f-link-none',
+          textContent: nameInput.value.trim() ? '未匹配到同名剧集' : '名称带上剧集名后可自动关联剧集',
+        }));
+      }
+    };
+    nameInput.addEventListener('input', refreshLink);
+    refreshLink();
+    body.appendChild(linked);
+
+    const save = () => {
+      const nm = nameInput.value.trim();
+      if (!nm) { Utils.showToast('请填写视频名称', 'warning'); nameInput.focus(); return false; }
+      const nd = dateInput.value || dateStr;
+      if (isNew) {
+        IpScheduleBoard.upsertItem(nd, null, { date: nd, name: nm, status: sel.value, note: noteInput.value });
+      } else {
+        IpScheduleBoard.upsertItem(dateStr, itemId, { date: nd, name: nm, status: sel.value, note: noteInput.value });
+      }
+      Modals.close();
+      Utils.showToast(nd !== dateStr ? '排期已改到 ' + Utils.formatDateCN(nd) : '排期已保存', 'success');
+      Views.render();
+      return true;
+    };
+
+    nameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); save(); }
+    });
+    noteInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+    });
+
+    const foot = Utils.el('div', { className: 'modal-footer xfx-rel-foot' });
+    if (!isNew) {
+      foot.appendChild(Utils.el('button', {
+        className: 'btn btn-danger btn-ghost', textContent: '删除这条',
+        onclick: () => {
+          Modals.close();
+          IpScheduleBoard.removeItem(dateStr, itemId);
+          Utils.showToast('排期已删除', 'info');
+        },
+      }));
+    }
+    foot.appendChild(Utils.el('div', { style: { flex: '1' } }));
+    foot.appendChild(Utils.el('button', {
+      className: 'btn btn-ghost', textContent: '取消', onclick: () => Modals.close(),
+    }));
+    foot.appendChild(Utils.el('button', {
+      className: 'btn btn-primary', textContent: isNew ? '添加排期' : '保存', onclick: save,
+    }));
+    body.appendChild(foot);
+
+    modal.appendChild(body);
+    overlay.appendChild(modal);
+    document.getElementById('modalContainer').appendChild(overlay);
+    setTimeout(() => { try { nameInput.focus(); } catch (e) { /* ignore */ } }, 50);
   },
 };
 

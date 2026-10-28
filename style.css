@@ -4202,7 +4202,7 @@ ul, ol { list-style: none; }
 }
 
 /* 两周视图：整幅宽度，格子更高、字号更大 */
-.xfx-rel-col.right .xfx-rel-cal-cell { min-height: 124px; padding: 8px 9px 9px; gap: 5px; }
+.xfx-rel-col.right .xfx-rel-cal-cell { min-height: 124px; padding: 9px 10px 12px; gap: 6px; }
 .xfx-rel-col.right .xfx-rel-cal-wd { font-size: 12.5px; padding: 4px 0; }
 .xfx-rel-col.right .xfx-rel-cal-day { font-size: 18px; }
 .xfx-rel-col.right .xfx-rel-cal-wk { font-size: 12px; }
@@ -4288,4 +4288,205 @@ ul, ol { list-style: none; }
   .xfx-rel-cal-chip-st { display: none; }
   .xfx-rel-col.right .xfx-rel-cal-gap { font-size: 9px; padding: 0 2px; }
   .xfx-rel-col.right .xfx-rel-cal-legend { gap: 8px; }
-  .xfx-rel-col.right .xfx-rel-cal-lg { font-size: 10px; }}
+  .xfx-rel-col.right .xfx-rel-cal-lg { font-size: 10px; }
+}
+
+/* ============================================================
+   v3.9.0 · 发布排期备注 + 编辑弹窗
+   ------------------------------------------------------------ */
+/* 格子里每格一个「＋」：默认半透明，hover 或触屏时显形 */
+.xfx-rel-cal-cell { position: relative; }
+.xfx-rel-cal-add {
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+  width: 20px;
+  height: 20px;
+  line-height: 1;
+  font-size: 14px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s;
+}
+.xfx-rel-cal-cell:hover .xfx-rel-cal-add { opacity: 1; }
+.xfx-rel-cal-add:hover { background: var(--bg-hover); color: var(--color-project-a-deep); }
+
+/* 条目：备注行 */
+.xfx-rel-cal-chip.editable { cursor: pointer; }
+.xfx-rel-cal-chip.editable:hover { background: var(--bg-hover); }
+.xfx-rel-cal-chip-note {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: #6A6259;
+  word-break: break-word;
+  padding: 3px 0 0 6px;
+  border-top: 1px dashed rgba(0,0,0,0.09);
+  border-left: 2px solid rgba(232, 168, 124, 0.55);
+  margin-top: 3px;
+}
+.xfx-rel-cal-chip.has-note .xfx-rel-cal-chip-name { -webkit-line-clamp: 2; line-clamp: 2; }
+/* 有备注的条目给底部留出「＋」的位置，避免重叠 */
+.xfx-rel-cal-cell:has(.xfx-rel-cal-chip.has-note) .xfx-rel-cal-items { padding-bottom: 14px; }
+
+/* ---- 编辑弹窗 ---- */
+.modal-rel { max-width: 520px; }
+.xfx-rel-form { display: flex; flex-direction: column; gap: 12px; }
+.xfx-rel-f-row { display: flex; align-items: flex-start; gap: 10px; }
+.xfx-rel-f-label {
+  flex: 0 0 66px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding-top: 6px;
+}
+.xfx-rel-f-date,
+.xfx-rel-f-name,
+.xfx-rel-f-status {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+}
+.xfx-rel-f-note {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 9px;
+  font-size: 13px;
+  line-height: 1.5;
+  font-family: inherit;
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  resize: vertical;
+}
+.xfx-rel-f-date:focus,
+.xfx-rel-f-name:focus,
+.xfx-rel-f-status:focus,
+.xfx-rel-f-note:focus {
+  outline: none;
+  border-color: var(--color-project-a);
+  box-shadow: 0 0 0 2px rgba(136, 180, 212, 0.25);
+}
+.xfx-rel-f-tip {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  background: var(--bg-hover);
+  border-radius: 6px;
+  padding: 6px 9px;
+  line-height: 1.5;
+}
+.xfx-rel-f-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  padding-top: 2px;
+}
+.xfx-rel-f-link-txt { color: var(--color-success); font-weight: 500; }
+.xfx-rel-f-link-none { color: var(--text-tertiary); }
+.xfx-rel-f-link-btn {
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-family: inherit;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.xfx-rel-f-link-btn:hover { background: var(--bg-hover); border-color: var(--color-project-a); }
+.xfx-rel-foot { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+
+/* 手机：一格只有 44px 宽，任何多行文字都会糊成一团。
+   策略：格子内只显示「首字 + 状态色 + 💬 气泡」，点开弹窗看全文。 */
+@media (max-width: 780px) {
+  .xfx-rel-cal-cell { position: relative; }
+  .xfx-rel-cal-add { opacity: 1; width: 22px; height: 22px; font-size: 15px; right: 2px; bottom: 1px; }
+  .xfx-rel-col.right .xfx-rel-cal-chip {
+    padding: 2px 2px;
+    border-left-width: 0;
+    border-radius: 4px;
+    gap: 0;
+    position: relative;
+    justify-content: center;
+    min-height: 26px;
+    align-items: center;
+  }
+  .xfx-rel-col.right .xfx-rel-cal-chip-name {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+    font-size: 12px;
+    line-height: 1.15;
+    font-weight: 700;
+    text-align: center;
+    width: 100%;
+    /* 44px 宽只放得下一个字：靠 JS 给的 data-initial 显示首字，避免「小福…」 */
+    font-size: 0;
+  }
+  .xfx-rel-col.right .xfx-rel-cal-chip-name::before {
+    content: attr(data-initial);
+    font-size: 12px;
+  }
+  .xfx-rel-cal-chip.has-note .xfx-rel-cal-chip-name { -webkit-line-clamp: 1; line-clamp: 1; }
+  /* 备注在手机上只留一个气泡，避免挤碎文字 */
+  .xfx-rel-cal-chip-note {
+    display: none;
+  }
+  .xfx-rel-cal-chip.has-note::after {
+    content: '💬';
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    font-size: 8px;
+    line-height: 1;
+    background: #fff;
+    border-radius: 50%;
+    padding: 1px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.15);
+  }
+  .xfx-rel-cal-cell:has(.xfx-rel-cal-chip.has-note) .xfx-rel-cal-items { padding-bottom: 0; }
+  .xfx-rel-f-row { flex-direction: column; gap: 4px; }
+  .xfx-rel-f-label { flex: none; padding-top: 0; }
+  .xfx-rel-f-date, .xfx-rel-f-name, .xfx-rel-f-status, .xfx-rel-f-note { width: 100%; }
+}
+
+/* v3.9.0 · 折叠月历面板里的备注（与两周视图同字段） */
+.xfx-ips-item.has-note { flex-wrap: wrap; }
+.xfx-ips-item-note {
+  flex: 1 0 100%;
+  margin-top: 3px;
+  padding-left: 12px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #6A6259;
+  word-break: break-word;
+}
+.xfx-ips-note-input {
+  flex: 1 0 100%;
+  margin-top: 4px;
+  padding: 4px 7px;
+  font-size: 11.5px;
+  font-family: inherit;
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-primary);
+}
+.xfx-ips-note-input:focus { outline: none; border-color: var(--color-project-a); }
