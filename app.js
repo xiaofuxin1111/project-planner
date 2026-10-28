@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.8.16';
+window.__APP_VERSION__ = 'v3.8.17';
 window.__APP_BUILD_DATE__ = '2026-10-28';
 
 /* ===== 内置云端配置（v3.8.11）=====
@@ -351,6 +351,11 @@ const CloudSync = {
     this.setLocalCode(this.teamCode);
   },
 
+  // 本机是否曾经成功同步过（用于判断本地数据是「真实数据」还是「未上云的种子」）
+  _everSynced() {
+    try { return localStorage.getItem('teamflow_synced_once') === '1'; } catch (e) { return false; }
+  },
+
   now() { return new Date().toISOString(); },
   currentUserName() {
     try { return (Store.getCurrentUser() && Store.getCurrentUser().name) || '未知'; }
@@ -370,7 +375,12 @@ const CloudSync = {
     this.db = this.app;
     try {
       const rows = await this.fetchAll();
-      if (rows.length > 0) this._applyRemoteRows(rows, false);
+      if (rows.length > 0) {
+        // v3.8.17：本机从未成功同步过 → 本地只是随机种子，
+        // 必须以云端为准整体覆盖，否则 11 条种子任务会混进真实数据里。
+        if (!this._everSynced()) this._applyAuthoritative(rows);
+        else this._applyRemoteRows(rows, false);
+      }
       return { ok: rows.length > 0, state: Store.data };
     } catch (e) {
       console.warn('verifyCode error:', e);
@@ -682,7 +692,9 @@ const CloudSync = {
     let remoteCfg = null, remoteHourly = null;
     rows.forEach(row => {
       if (!row || !row.data) return;
-      if (row.client_id === this.clientId) return;   // 自己的回声，跳过
+      // 自己的回声跳过。注意必须同时判断 clientId 非空：
+      // 否则 clientId 还没生成（null）时，会把云端 client_id 为空的历史行全部误跳过。
+      if (this.clientId && row.client_id && row.client_id === this.clientId) return;
       const rid = row.id || '';
       const data = row.data;
       if (rid.indexOf('user:') === 0) mergeArray(d.users, rid.slice(5), data, rid);
@@ -791,6 +803,9 @@ const CloudSync = {
 
   async pushNow() {
     if (!this.enabled || !this.db || !Store.data) return;
+    // v3.8.17：没有团队口令就不写云端。
+    // 空口令写入一定会被 RLS 拦下（42501），之前那句「云端写入失败」就是这么来的。
+    if (!this.teamCode) { this.setStatus('offline'); return; }
     const rec = this._buildRecords();
     const snap = this._snapshot || {};
     const rows = [];
@@ -6307,7 +6322,7 @@ const App = {
       membersEditBtn.addEventListener('click', () => AuthGate.showMembersEditor());
     }
 
-    // v3.8.16：生成「登录链接」——清理缓存后点收藏链接即可直接进，无需再输口令
+    // v3.8.17：生成「登录链接」——清理缓存后点收藏链接即可直接进，无需再输口令
     const loginLinkBtn = document.getElementById('loginLinkBtn');
     if (loginLinkBtn) {
       loginLinkBtn.addEventListener('click', () => {
