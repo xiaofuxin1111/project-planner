@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.9.1';
+window.__APP_VERSION__ = 'v3.9.2';
 window.__APP_BUILD_DATE__ = '2026-10-28';
 
 /* ===== 内置云端配置（v3.8.11）=====
@@ -1891,7 +1891,7 @@ const IpScheduleBoard = {
     Views.render();
   },
 
-  /* v3.9.1：排期条目的统一写入口，支撑「备注」与「改期」。
+  /* v3.9.0：排期条目的统一写入口，支撑「备注」与「改期」。
      origDate/id 定位原条目；patch = { date, name, status, note }
      跨月改期时会先从原日期摘掉再写进新日期，并分别对两个月做清理提交。 */
   upsertItem(origDate, id, patch) {
@@ -2101,7 +2101,7 @@ const IpScheduleBoard = {
     row.appendChild(Utils.el('span', { className: 'xfx-ips-item-dot' }));
     row.appendChild(Utils.el('span', { className: 'xfx-ips-item-name', textContent: it.name }));
     row.appendChild(Utils.el('span', { className: 'xfx-ips-item-status', textContent: st.label }));
-    // v3.9.1：备注（月历面板折叠在总览里，这里保持一致的数据结构，备注不丢）
+    // v3.9.0：备注（月历面板折叠在总览里，这里保持一致的数据结构，备注不丢）
     if (noteTxt) row.appendChild(Utils.el('span', { className: 'xfx-ips-item-note', textContent: '💬 ' + noteTxt }));
     row.appendChild(Utils.el('button', {
       className: 'xfx-ips-item-del', textContent: '×', title: '删除这条排期',
@@ -2124,7 +2124,7 @@ const IpScheduleBoard = {
     this.STATUS_LIST.forEach(s => sel.appendChild(Utils.el('option', { value: s.key, textContent: s.label })));
     sel.value = st.key;
 
-    // v3.9.1：备注（与两周视图共用同一字段，任一处填写都会同步）
+    // v3.9.0：备注（与两周视图共用同一字段，任一处填写都会同步）
     const noteInput = Utils.el('input', {
       className: 'xfx-ips-note-input', type: 'text', maxlength: '200',
       placeholder: '备注：一句话写清卡点 / 待跟进',
@@ -2427,7 +2427,7 @@ const ReleaseBoard = {
           // v3.8.12：格内明确标注状态文字，不再只靠颜色
           Utils.el('span', { className: 'xfx-rel-cal-chip-st', textContent: stLabel }),
         ];
-        // v3.9.1：备注 —— 一句话写清卡点/待跟进事项，直接显示在格子里的条目下方
+        // v3.9.0：备注 —— 一句话写清卡点/待跟进事项，直接显示在格子里的条目下方
         if (note) {
           bodyKids.push(Utils.el('span', { className: 'xfx-rel-cal-chip-note', textContent: note }));
         }
@@ -2440,7 +2440,7 @@ const ReleaseBoard = {
           Utils.el('span', { className: 'xfx-rel-cal-chip-dot' }),
           Utils.el('span', { className: 'xfx-rel-cal-chip-body' }, bodyKids),
         ]);
-        // v3.9.1：点击条目打开编辑弹窗（备注、状态、改期、删条都在里面）
+        // v3.9.0：点击条目打开编辑弹窗（备注、状态、改期、删条都在里面）
         chip.classList.add('editable');
         chip.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -2450,7 +2450,7 @@ const ReleaseBoard = {
       });
       cell.appendChild(bodyEl);
 
-      // v3.9.1：每格一个「＋」，补回被月历下线带走的录入入口
+      // v3.9.0：每格一个「＋」，补回被月历下线带走的录入入口
       cell.appendChild(Utils.el('button', {
         className: 'xfx-rel-cal-add', textContent: '＋',
         title: `在 ${day.label} 新增一条发布排期`,
@@ -2477,7 +2477,7 @@ const ReleaseBoard = {
   },
 
   /* ============================================================
-     v3.9.1：排期编辑弹窗（名称 / 状态 / 备注 / 日期 / 删除 / 跳剧集）
+     v3.9.0：排期编辑弹窗（名称 / 状态 / 备注 / 日期 / 删除 / 跳剧集）
      ------------------------------------------------------------
      备注字段的用途：一句话写清这条视频当前卡在哪、要跟进什么，
      例如「封面等设计返图，周四前催一下」「等客户确认口播稿」。
@@ -6597,9 +6597,67 @@ const HourlySchedule = {
     return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' })[m]);
   },
 
+  /* v3.9.2：删除已排任务并把它占用的工时还给容器。
+     工时未占满时容器会自动回到待拆解列表，不需要手工恢复。 */
+  removeScheduledTask(id) {
+    const t = this.state.scheduledTasks.find(x => x.id === id);
+    if (!t) return false;
+    this.state.scheduledTasks = this.state.scheduledTasks.filter(x => x.id !== id);
+    if (t.containerId && t.date && t.startHour != null) {
+      const c = this.state.containers.find(x => x.id === t.containerId);
+      if (c) {
+        const entry = c.splitHours.find(s => s.date === t.date);
+        if (entry) {
+          entry.hours = entry.hours.filter(h => h < t.startHour || h >= t.endHour);
+          if (entry.hours.length === 0) c.splitHours = c.splitHours.filter(s => s !== entry);
+        }
+      }
+    }
+    this.refreshStatuses(); this.save();
+    return true;
+  },
+
+  /* ---------- v3.9.2：名称联动 ----------
+     容器名是「项目名-剧集名-任务名」拼出来的死字符串，
+     所以在项目层改了项目名/剧集名/任务名之后，这里的名字不会跟着变。
+     解法：容器记着来源任务 sourceTaskId，每次渲染前按当前数据重算一次。
+     有变化才写盘，避免每次渲染都触发云推送。 */
+  containerNameOf(c) {
+    if (!c) return '';
+    if (!c.sourceTaskId || typeof Store === 'undefined' || !Store.data) return c.name || '';
+    const t = Store.getTask(c.sourceTaskId);
+    if (!t) return c.name || '';
+    const proj = Store.getProject(t.projectId);
+    const ep = Store.getEpisode(t.episodeId);
+    const projName = proj ? proj.name : (t.projectId || '');
+    const epName = ep ? ep.name : '';
+    return epName ? `${projName}-${epName}-${t.name}` : `${projName}-${t.name}`;
+  },
+  syncNames() {
+    if (!this.state || typeof Store === 'undefined' || !Store.data) return false;
+    let changed = false;
+    this.state.containers.forEach(c => {
+      const nm = this.containerNameOf(c);
+      if (nm && nm !== c.name) { c.name = nm; changed = true; }
+    });
+    this.state.scheduledTasks.forEach(st => {
+      if (st.isIndependent) return;   // 独立任务没有来源，名字由用户自定
+      const srcId = st.sourceTaskId
+        || (st.containerId && (this.state.containers.find(c => c.id === st.containerId) || {}).sourceTaskId);
+      if (!srcId) return;
+      const t = Store.getTask(srcId);
+      if (t && t.name && st.name !== t.name) { st.name = t.name; changed = true; }
+      if (!st.sourceTaskId && srcId) st.sourceTaskId = srcId;
+    });
+    if (changed) this.save();
+    return changed;
+  },
+
   /* ---------- 派生 ---------- */
   containerSplits(c) { return (c.splitHours || []).reduce((s, x) => s + x.hours.length, 0); },
   containerRemaining(c) { return Math.max(0, c.totalHours - this.containerSplits(c)); },
+  // v3.9.2：工期已拆完（拆解时长 >= 总工期）——排完就该从待拆解区撤下去
+  isSplitDone(c) { return c.totalHours > 0 && this.containerSplits(c) >= c.totalHours; },
   // 来源任务是否已在项目层标记为完成（旧容器无 sourceTaskId 时返回 false）
   isSourceDone(c) {
     if (!c.sourceTaskId || typeof Store === 'undefined' || !Store.data) return false;
@@ -6638,10 +6696,12 @@ const HourlySchedule = {
     }
     return false;
   },
-  // 待拆解池中可见的容器（排除来源任务已完成的 + ownerUserId 不匹配的）
+  // 待拆解池中可见的容器：
+  // ① 来源任务在项目层已完成 → 不用再拆
+  // ② v3.9.2：工期已拆完（累计小时 >= 总工期）→ 排完自动撤下，不必手动删除
+  // ③ 不属于本窗口成员 → 归别人的日程
   visibleContainers() {
-    const cur = this._currentUserId();
-    return this.state.containers.filter(c => !this.isSourceDone(c) && this._passesOwner(c));
+    return this.state.containers.filter(c => !this.isSourceDone(c) && !this.isSplitDone(c) && this._passesOwner(c));
   },
   refreshStatuses() {
     this.state.containers.forEach(c => {
@@ -6663,11 +6723,46 @@ const HourlySchedule = {
     if (name.startsWith('写书') || name.startsWith('书籍')) return '2';
     return '1';
   },
+
+  /* ---------- v3.9.2：按「项目身份」而不是「名字前缀」识别归属 ----------
+     原来的 groupKey/colorKey 靠容器名前缀硬判断，项目一改名就掉进「其他」分组、
+     配色也会串。这里优先从来源任务反查真实项目 id，再动态取当前项目名与配色。
+     没有 sourceTaskId 的老容器仍走原来的前缀兜底，行为不变。 */
+  projectIdOf(c) {
+    if (!c || !c.sourceTaskId || typeof Store === 'undefined' || !Store.data) return '';
+    const t = Store.getTask(c.sourceTaskId);
+    return t ? (t.projectId || '') : '';
+  },
+  groupLabelOf(gid) {
+    if (gid && gid[0] !== '_' && typeof Store !== 'undefined' && Store.data) {
+      const p = Store.getProject(gid);
+      if (p && p.name) return p.name;
+    }
+    return String(gid || '').replace(/^_/, '') || '其他';
+  },
+  groupIdOf(c) {
+    const pid = this.projectIdOf(c);
+    return pid ? pid : '_' + this.groupKey(c.name);
+  },
+  colorKeyOf(c) {
+    const pid = this.projectIdOf(c);
+    if (pid) {
+      const idx = this._projectOrder().indexOf(pid);
+      if (idx >= 0) return String((idx % 3) + 1);
+    }
+    return this.colorKey(c.name);
+  },
+  // 分组顺序：跟随 projects 的真实顺序，未知项目排最后
+  _projectOrder() {
+    try { return (Store.data.projects || []).map(p => p.id); } catch (e) { return []; }
+  },
   /* 周视图任务块的项目标识：容器名「项目名-剧集名-任务名」→ 项目名 + 剧集名 + 剧集专属色；
      两段式容器（无剧集）只显示项目名；独立任务无归属（v3.8.3：色块按剧集分配） */
-  _projAndEpisode(containerName) {
+  _projAndEpisode(containerName, container) {
     const parts = containerName.split('-').map(s => s.trim()).filter(Boolean);
-    const projName = this.groupKey(containerName).replace(' ', '');
+    const projName = container
+      ? this.groupLabelOf(this.groupIdOf(container))
+      : this.groupKey(containerName).replace(' ', '');
     const epName = parts.length >= 3 ? parts[1] : '';
     return { projName, epName, label: epName ? `${projName} · ${epName}` : projName };
   },
@@ -6682,7 +6777,7 @@ const HourlySchedule = {
     const used = new Set(Object.values(map));
     let changed = false;
     for (const c of this.state.containers) {
-      const label = this._projAndEpisode(c.name).label;
+      const label = this._projAndEpisode(c.name, c).label;
       if (!label || map[label]) continue;
       let color = this.EPISODE_PALETTE.find(col => !used.has(col));
       if (!color) { // 剧集数超过调色板：按剧集名散列稳定复用
@@ -6697,7 +6792,7 @@ const HourlySchedule = {
     if (t.isIndependent || !t.containerId) return { label: '独立', color: 'indep' };
     const c = this.state.containers.find(x => x.id === t.containerId);
     if (!c) return { label: '独立', color: 'indep' };
-    const label = this._projAndEpisode(c.name).label;
+    const label = this._projAndEpisode(c.name, c).label;
     return { label, color: this._episodeColorOf(label) };
   },
   calcConflicts(date) {
@@ -6800,7 +6895,8 @@ const HourlySchedule = {
     return root;
   },
 
-  _renderAll() { this._syncViewToggle(); this._renderContainers(); this._renderTimeline(); this._renderAlert(); },
+  // v3.9.2：渲染前先把容器/任务名与项目层校准，再算配色，否则改名后碎片 key 会串
+  _renderAll() { this.syncNames(); this._syncViewToggle(); this._renderContainers(); this._renderTimeline(); this._renderAlert(); },
 
   _syncViewToggle() {
     if (!this._root) return;
@@ -6815,36 +6911,42 @@ const HourlySchedule = {
     const groups = {};
     const visible = this.visibleContainers();
     const hiddenDone = this.state.containers.filter(c => this.isSourceDone(c)).length;
-    const hiddenOwner = this.state.containers.filter(c => !this.isSourceDone(c) && !this._passesOwner(c)).length;
+    // v3.9.2：已拆完自动隐藏的数量（已排除来源任务已完成的那部分，避免重复计数）
+    const hiddenSplit = this.state.containers.filter(c => !this.isSourceDone(c) && this.isSplitDone(c)).length;
+    const hiddenOwner = this.state.containers.filter(c => !this.isSourceDone(c) && !this.isSplitDone(c) && !this._passesOwner(c)).length;
     const hiddenTotal = this.state.containers.length - visible.length;
     visible.forEach(c => {
-      const k = this.groupKey(c.name);
+      const k = this.groupIdOf(c);
       (groups[k] = groups[k] || []).push(c);
     });
-    const order = ['小福馨 IP', '孵化博主', '写书', '其他'];
+    // 顺序：先按 projects 真实次序，兜底再补上「其他」等前缀分组
+    const order = this._projectOrder().concat(
+      Object.keys(groups).filter(k => k[0] === '_')
+    );
     const html = order.filter(g => groups[g] && groups[g].length).map(g => {
       const items = groups[g];
+      const label = this.groupLabelOf(g);
       return `
-        <div class="xfx-hy-group" data-group="${g}">
-          <div class="xfx-hy-group-head" onclick="HourlySchedule.toggleGroup('${g}')">
+        <div class="xfx-hy-group" data-group="${this.escapeHtml(g)}">
+          <div class="xfx-hy-group-head" onclick="HourlySchedule.toggleGroup('${this.escapeHtml(g)}')">
             <span class="xfx-hy-chevron">▼</span>
-            <span class="xfx-hy-group-title">${g}</span>
+            <span class="xfx-hy-group-title">${this.escapeHtml(label)}</span>
             <span class="xfx-hy-group-count">${items.length}</span>
           </div>
           <div class="xfx-hy-group-body">${items.map(c => this._containerCard(c)).join('')}</div>
         </div>`;
     }).join('');
-    let emptyTip = '';
-    if (hiddenDone > 0 && hiddenOwner > 0) {
-      emptyTip = `${hiddenDone} 个容器因项目层任务已完成、${hiddenOwner} 个容器未归本窗口，已自动隐藏`;
-    } else if (hiddenDone > 0) {
-      emptyTip = `${hiddenDone} 个容器因项目层任务已完成而自动隐藏`;
-    } else if (hiddenOwner > 0) {
-      emptyTip = `${hiddenOwner} 个容器未分配到本窗口，已自动隐藏（它们归属其他成员的日程）`;
-    }
+    // 把「为什么列表是空的」说清楚，避免让人以为数据丢了
+    const reasons = [];
+    if (hiddenSplit > 0) reasons.push(`${hiddenSplit} 个容器已拆完工时`);
+    if (hiddenDone > 0) reasons.push(`${hiddenDone} 个容器因项目层任务已完成`);
+    if (hiddenOwner > 0) reasons.push(`${hiddenOwner} 个容器未分配到本窗口`);
+    const emptyTip = reasons.length
+      ? `${reasons.join('、')}，已自动移出待拆解列表`
+      : '请确认项目层任务已分配到本窗口成员';
     root.innerHTML = html
       || (hiddenTotal > 0
-        ? `<div class="xfx-hy-empty-tip">暂无待拆解任务<br><span style="font-size:11px;color:var(--xfx-text-3)">${emptyTip || '请确认项目层任务已分配到本窗口成员'}</span></div>`
+        ? `<div class="xfx-hy-empty-tip">暂无待拆解任务<div class="xfx-hy-empty-sub">${this.escapeHtml(emptyTip)}</div></div>`
         : '<div class="xfx-hy-empty-tip">暂无待拆解任务</div>');
   },
 
@@ -6859,7 +6961,7 @@ const HourlySchedule = {
     const days = this.daysUntil(c.projectDeadline);
     const overdue = days < 0;
     const progress = Math.min(100, (split / c.totalHours) * 100);
-    const color = this.colorKey(c.name);
+    const color = this.colorKeyOf(c);
     const statusMark = { pending: '待拆解', partial: '拆解中', split: '已排完' }[c.status];
     const deadlineLabel = overdue ? `⚠️ 逾期 ${-days} 天` : `${days} 天后截止`;
 
@@ -7240,9 +7342,14 @@ const HourlySchedule = {
 
       this.state.scheduledTasks = this.state.scheduledTasks.filter(t => !(t.containerId === c.id && t.date === date));
       const winUserId = this._currentUserId();
+      // v3.9.2：任务显示名直接取来源任务的当前名称（改名后日历会跟着变），
+      // 取不到时退回容器名末段，兼容没有 sourceTaskId 的老容器
+      const srcTask = c.sourceTaskId && typeof Store !== 'undefined' ? Store.getTask(c.sourceTaskId) : null;
+      const displayName = (srcTask && srcTask.name) || String(c.name || '').split('-').pop() || '';
       ranges.forEach(([sh, eh]) => {
         this.state.scheduledTasks.push({
-          id: this.uid(), containerId: c.id, name: c.name.split('-').pop(),
+          id: this.uid(), containerId: c.id, sourceTaskId: c.sourceTaskId || '',
+          name: displayName,
           projectDeadline: c.projectDeadline, date, startHour: sh, endHour: eh,
           status: 'todo', isIndependent: false,
           ownerUserId: winUserId || c.ownerUserId || '',
@@ -7350,18 +7457,10 @@ const HourlySchedule = {
     mask.querySelector('#xfxHyEditCancel') && (mask.querySelector('#xfxHyEditCancel').onclick = () => this.closeModal());
     mask.querySelector('#xfxHyEditDelete').onclick = () => {
       this.openConfirmModal('删除任务', `确定删除「${t.name}」吗？此操作不可撤销。`, () => {
-        this.state.scheduledTasks = this.state.scheduledTasks.filter(x => x.id !== id);
-        if (t.containerId && t.date && t.startHour != null) {
-          const c = this.state.containers.find(x => x.id === t.containerId);
-          if (c) {
-            const entry = c.splitHours.find(s => s.date === t.date);
-            if (entry) {
-              entry.hours = entry.hours.filter(h => h < t.startHour || h >= t.endHour);
-              if (entry.hours.length === 0) c.splitHours = c.splitHours.filter(s => s !== entry);
-            }
-          }
-        }
-        this.refreshStatuses(); this.save(); this._renderAll();
+        // v3.9.2：抽出 removeScheduledTask，删除会把占用的工时还给容器，
+        // 于是之前「已排完而自动隐藏」的容器会重新回到待拆解列表
+        this.removeScheduledTask(id);
+        this._renderAll();
       });
     };
     mask.querySelector('#xfxHyEditSave').onclick = () => {

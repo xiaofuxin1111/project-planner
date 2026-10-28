@@ -4490,3 +4490,12 @@ ul, ol { list-style: none; }
   background: var(--bg-primary);
 }
 .xfx-ips-note-input:focus { outline: none; border-color: var(--color-project-a); }
+
+/* v3.9.2 · 待拆解空态说明（拆完自动隐藏后告诉用户原因） */
+.xfx-hy-empty-sub {
+  display: block;
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--xfx-text-3, #9A9A9F);
+}
