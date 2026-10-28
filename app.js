@@ -3,7 +3,7 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.9.2';
+window.__APP_VERSION__ = 'v3.10.0';
 window.__APP_BUILD_DATE__ = '2026-10-28';
 
 /* ===== 内置云端配置（v3.8.11）=====
@@ -580,6 +580,12 @@ const CloudSync = {
       const c = crew[pid];
       if (c && Array.isArray(c.members) && c.members.length > 0) rec['ipcrew:' + pid] = c;
     });
+    // 跟进重要事宜：按项目拆实体（同一套增量推送机制）
+    const fu = (typeof Store !== 'undefined' && Store.data && Store.data.followups) || {};
+    Object.keys(fu).forEach(pid => {
+      const b = fu[pid];
+      if (b && Array.isArray(b.items) && b.items.length > 0) rec['followups:' + pid] = b;
+    });
     // 选题库：整库一个实体
     const topicsMeta = (typeof Store !== 'undefined' && Store.data && Store.data.topicsMeta) || {};
     const topicList = (typeof Store !== 'undefined' && Store.data && Store.data.topics) || [];
@@ -643,12 +649,21 @@ const CloudSync = {
         if (Array.isArray(data.scheduleWindows)) d.meta.scheduleWindows = data.scheduleWindows;
         d.meta.updatedAt = data.updatedAt || '';
         d.meta.updatedBy = data.updatedBy || '';
-      } else if (rid === 'hourly:state' && typeof HourlySchedule !== 'undefined') {
+      }       else if (rid === 'hourly:state' && typeof HourlySchedule !== 'undefined') {
         if (!HourlySchedule.state) HourlySchedule.load();
         HourlySchedule.state.containers = data.containers || [];
         HourlySchedule.state.scheduledTasks = data.scheduledTasks || [];
         HourlySchedule.state.updatedAt = data.updatedAt || '';
         HourlySchedule.state.updatedBy = data.updatedBy || '';
+      } else if (rid.indexOf('followups:') === 0) {
+        d.followups = (d.followups && typeof d.followups === 'object') ? d.followups : {};
+        d.followups[rid.slice(10)] = data;
+      } else if (rid.indexOf('ipschedule:') === 0) {
+        d.ipSchedules = (d.ipSchedules && typeof d.ipSchedules === 'object') ? d.ipSchedules : {};
+        d.ipSchedules[rid.slice(11)] = data;
+      } else if (rid.indexOf('ipcrew:') === 0) {
+        d.ipCrew = (d.ipCrew && typeof d.ipCrew === 'object') ? d.ipCrew : {};
+        d.ipCrew[rid.slice(7)] = data;
       }
     });
     // 云端重建后按 id 排序，避免 select('*') 返回顺序导致成员/项目串位
@@ -746,6 +761,18 @@ const CloudSync = {
         const localTs = (local && local.updatedAt) || '';
         if (remoteTs > localTs) {
           d.ipCrew[pid] = data;
+          snap[rid] = this._recStr(data);
+          note(data.updatedBy);
+        }
+      }
+      else if (rid.indexOf('followups:') === 0) {
+        const pid = rid.slice(10);
+        d.followups = (d.followups && typeof d.followups === 'object') ? d.followups : {};
+        const local = d.followups[pid];
+        const remoteTs = data.updatedAt || '';
+        const localTs = (local && local.updatedAt) || '';
+        if (remoteTs > localTs) {
+          d.followups[pid] = data;
           snap[rid] = this._recStr(data);
           note(data.updatedBy);
         }
@@ -1015,6 +1042,62 @@ const Store = {
       updatedBy: u.name || '未知',
     };
     this.save();
+  },
+
+  /* ===== 跟进重要事宜（v3.10.0） =====
+     把「需要强调、需要拉人跟上」的事集中到一处，跨剧集一眼看全。
+     手动录入：自己写标题 / 备注 / 跟进人 / 截止日 / 重要度。
+     关联剧集任务：从某个剧集里挑一个具体任务拉进来，面板实时显示该任务当前状态。
+     结构：data.followups = { '<pid>': { updatedAt, updatedBy, items: [...] } }
+     item = { id, title, note, ownerId, due, level, done, source, createdAt, updatedAt }
+     source = null（手动） | { episodeId, taskId, episodeName, taskName }（关联） */
+  ensureFollowUps() {
+    if (!this.data) return {};
+    if (!this.data.followups || typeof this.data.followups !== 'object') this.data.followups = {};
+    return this.data.followups;
+  },
+  getFollowUps(projectId) {
+    const all = this.ensureFollowUps();
+    const b = all[projectId];
+    return (b && Array.isArray(b.items)) ? b.items : [];
+  },
+  // 取桶并打时间戳（每次增删改都要刷新，否则云同步的 LWW 认不出谁更新）
+  _touchFollowUps(projectId) {
+    const all = this.ensureFollowUps();
+    let b = all[projectId];
+    if (!b || typeof b !== 'object') b = all[projectId] = { items: [] };
+    if (!Array.isArray(b.items)) b.items = [];
+    const u = this.getCurrentUser() || {};
+    b.updatedAt = new Date().toISOString();
+    b.updatedBy = u.name || '未知';
+    return b;
+  },
+  addFollowUp(projectId, patch) {
+    const b = this._touchFollowUps(projectId);
+    const now = Date.now();
+    const item = Object.assign({
+      title: '', note: '', ownerId: '', due: '', level: 'normal', done: false,
+      source: null, createdAt: now, updatedAt: now,
+    }, patch || {});
+    item.id = 'fu_' + now + '_' + Math.random().toString(36).slice(2, 6);
+    b.items.push(item);
+    this.save();
+    return item;
+  },
+  updateFollowUp(projectId, id, patch) {
+    const b = this._touchFollowUps(projectId);
+    const idx = b.items.findIndex(x => x.id === id);
+    if (idx < 0) return null;
+    b.items[idx] = Object.assign({}, b.items[idx], patch || {}, { updatedAt: Date.now() });
+    this.save();
+    return b.items[idx];
+  },
+  deleteFollowUp(projectId, id) {
+    const b = this._touchFollowUps(projectId);
+    const before = b.items.length;
+    b.items = b.items.filter(x => x.id !== id);
+    this.save();
+    return b.items.length !== before;
   },
 
   getScheduleWindows() {
@@ -1488,6 +1571,7 @@ const Store = {
       cascadeHistory: [],
       ipSchedules: {},
       ipCrew: {},
+      followups: {},
       topics: [],
       meta: {
         scheduleWindows: [
@@ -2165,7 +2249,7 @@ const IpScheduleBoard = {
    ------------------------------------------------------------
    1) ReleaseBoard   发布排期：只取「今天 ~ 今天+13 天」共 14 天
    2) EpisodePanel   剧集：按状态分组，点一条可跳到该剧集
-   3) CrewPanel      相关人员：手动指定成员 + 角色，按项目存
+   3) FollowUpPanel  跟进重要事宜（v3.10.0）：手动录入 or 关联剧集里的具体任务
    ============================================================ */
 
 const IpStatusMeta = {
@@ -2221,12 +2305,49 @@ const ReleaseBoard = {
     return new Date(n.getFullYear(), n.getMonth(), n.getDate());
   },
 
+  // v3.10.0：双周翻页状态。0 = 包含今天的两周，+1 = 再往后两周，-1 = 往前两周。
+  // 有了它才能把选题提前写进「两周以后」的格子。
+  weekOffset: 0,
+
   // v3.8.9：两周窗口改为自然周对齐（本周一 → 下周日，共 14 格），
   // 这样空白的日子也在位，能看清「两次发布之间隔了几天」。
-  windowStart() {
+  // v3.10.0：anchor 按 weekOffset 前后平移若干个两周。
+  anchorStart() {
     const t = this.today0();
     const dow = (t.getDay() + 6) % 7; // 周一=0 … 周日=6
     return new Date(t.getFullYear(), t.getMonth(), t.getDate() - dow);
+  },
+
+  windowStart() {
+    const base = this.anchorStart();
+    const shift = (this.weekOffset || 0) * 14;
+    return new Date(base.getFullYear(), base.getMonth(), base.getDate() + shift);
+  },
+
+  // 把任意日期换算成它所在的双周序号（相对本周）
+  offsetOfDate(dateStr) {
+    const p = String(dateStr || '').split('-');
+    if (p.length < 3) return 0;
+    const tgt = new Date(+p[0], +p[1] - 1, +p[2]);
+    if (isNaN(tgt.getTime())) return 0;
+    const anchor = this.anchorStart();
+    const diff = Math.round((tgt.getTime() - anchor.getTime()) / 86400000);
+    return Math.floor(diff / 14);
+  },
+
+  // 相对本周的位置描述，例如「本周」「两周后」「四周前」
+  offsetLabel() {
+    const off = this.weekOffset || 0;
+    if (off === 0) return '本周';
+    const weeks = Math.abs(off) * 2;
+    return weeks + '周' + (off > 0 ? '后' : '前');
+  },
+
+  // 「回到本周」按钮上的区间提示
+  _anchorRangeText() {
+    const s = this.anchorStart();
+    const e = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 13);
+    return `${s.getMonth() + 1}月${s.getDate()}日 – ${e.getMonth() + 1}月${e.getDate()}日`;
   },
 
   // 14 天格子，无论有无内容都返回
@@ -2294,6 +2415,7 @@ const ReleaseBoard = {
 
     const startD = fullGrid[0].dateObj;
     const endD = fullGrid[fullGrid.length - 1].dateObj;
+    const off = this.weekOffset || 0;
     const rangeTxt = `${startD.getMonth() + 1}月${startD.getDate()}日 – ${endD.getMonth() + 1}月${endD.getDate()}日`;
 
     const total = days.reduce((s, d) => s + d.items.length, 0);
@@ -2304,11 +2426,49 @@ const ReleaseBoard = {
     head.appendChild(Utils.el('div', { className: 'xfx-rel-title' }, [
       Utils.el('span', { textContent: '🚀' }),
       Utils.el('span', { textContent: '发布排期' }),
-      Utils.el('span', { className: 'xfx-rel-hint', textContent: `· 未来两周 ${rangeTxt}` }),
+      Utils.el('span', { className: 'xfx-rel-hint', textContent: `· ${rangeTxt}` }),
+      Utils.el('span', {
+        className: 'xfx-rel-nav-tag' + (off === 0 ? ' on' : ''),
+        textContent: this.offsetLabel(),
+      }),
     ]));
 
+    // v3.10.0：双周翻页 —— 往后可翻任意多个两周，提前把选题排进去
+    const go = (delta) => {
+      this.weekOffset = (this.weekOffset || 0) + delta;
+      Views.render();
+    };
+    const nav = Utils.el('div', { className: 'xfx-rel-nav' });
+    nav.appendChild(Utils.el('button', {
+      className: 'xfx-rel-nav-btn', textContent: '‹', title: '往前两周',
+      onclick: () => go(-1),
+    }));
+    nav.appendChild(Utils.el('button', {
+      className: 'xfx-rel-nav-btn' + (off === 0 ? ' cur' : ''),
+      textContent: '回到本周', title: `跳回包含今天的两周（${this._anchorRangeText()}）`,
+      onclick: () => { this.weekOffset = 0; Views.render(); },
+    }));
+    nav.appendChild(Utils.el('button', {
+      className: 'xfx-rel-nav-btn', textContent: '›', title: '往后两周',
+      onclick: () => go(1),
+    }));
+    // 日期直跳：选某一天，自动定位到它所在的双周
+    const jump = Utils.el('input', {
+      type: 'date', className: 'xfx-rel-nav-date',
+      title: '直接跳到某一天所在的两周（可一路排到几个月后）',
+    });
+    jump.addEventListener('change', () => {
+      if (!jump.value) return;
+      const next = this.offsetOfDate(jump.value);
+      if (next === (this.weekOffset || 0)) return;
+      this.weekOffset = next;
+      Views.render();
+    });
+    nav.appendChild(jump);
+
     const right = Utils.el('div', { className: 'xfx-rel-head-right' });
-    right.appendChild(Utils.el('span', { className: 'xfx-rel-count', textContent: `共 ${total} 条` }));
+    right.appendChild(nav);
+    right.appendChild(Utils.el('span', { className: 'xfx-rel-count', textContent: `${total} 条` }));
     head.appendChild(right);
     card.appendChild(head);
 
@@ -2323,7 +2483,9 @@ const ReleaseBoard = {
       Utils.el('span', { textContent: '🗓️ 两周视图' }),
       Utils.el('span', {
         className: 'xfx-rel-col-sub',
-        textContent: days.length ? `${days.length} 天有安排 · 点击条目可定位剧集` : '点击条目可定位剧集',
+        textContent: days.length
+          ? `${rangeTxt} · ${days.length} 天有安排 · 点条目可编辑，点格内「＋」新增`
+          : `${rangeTxt} · 暂无安排，点格内「＋」新增；想去更远的时间就用右上角翻页`,
       }),
     ]));
     calCol.appendChild(this._renderCalendarGrid(fullGrid, projectId));
@@ -2353,7 +2515,7 @@ const ReleaseBoard = {
     if (total === 0) {
       strip.appendChild(Utils.el('span', {
         className: 'xfx-rel-strip-empty',
-        textContent: '未来两周暂无发布计划 · 状态统计为空',
+        textContent: '这两周暂无发布计划 · 需要排更远的话，用标题右侧的 ‹ › 翻到后面两周',
       }));
       return strip;
     }
@@ -2463,16 +2625,8 @@ const ReleaseBoard = {
 
     wrap.appendChild(body);
 
-    // 图例
-    const legend = Utils.el('div', { className: 'xfx-rel-cal-legend' });
-    ReleaseBoardStatusLegend.forEach(s => {
-      legend.appendChild(Utils.el('span', { className: 'xfx-rel-cal-lg' }, [
-        Utils.el('span', { className: 'xfx-rel-cal-lg-dot st-' + s.key }),
-        Utils.el('span', { textContent: s.label }),
-      ]));
-    });
-    wrap.appendChild(legend);
-
+    // v3.10.0：底部图例已删除 —— 卡片顶部的「状态汇总条」已经把每个状态对应什么色块写清楚了，
+    // 再在日历下面重复一遍纯属占地方。
     return wrap;
   },
 
@@ -3250,144 +3404,433 @@ const EpisodePanel = {
   },
 };
 
-/* ---------- ③ 相关人员 ---------- */
-const CrewPanel = {
-  ROLE_PRESETS: ['负责人', '内容策划', '文案', '拍摄', '剪辑', '封面设计', '运营', '出镜'],
+/* ---------- ③ 跟进重要事宜（v3.10.0） ----------
+   取代原来的「相关人员」：这里只放「需要强调、需要拉人跟上的事」。
+   两种来源：
+     ① 手动录入 —— 自己写清楚是什么事、卡在哪一步、找谁跟进；
+     ② 关联剧集任务 —— 从某个剧集里挑一个具体任务拉进来，
+        面板会实时读出这个任务当前做到哪一步，点一下直接跳过去。
+   数据结构见 Store.getFollowUps。 */
+const FollowUpPanel = {
+  LEVELS: [
+    { key: 'high', label: '重要且紧急' },
+    { key: 'normal', label: '需跟进' },
+  ],
 
-  // 弹窗：从成员库勾选，并为每人指定角色
-  openEditor(projectId) {
-    const users = Store.getUsers();
-    const current = Store.getIpCrew(projectId);
-    const picked = {};   // userId -> role
-    current.forEach(m => { picked[m.userId] = m.role || ''; });
+  levelMeta(key) {
+    return this.LEVELS.find(l => l.key === key) || this.LEVELS[1];
+  },
+
+  // 关联任务的实时状态（不落库，每次渲染现读）
+  sourceStatus(item) {
+    const s = item && item.source;
+    if (!s || !s.taskId) return null;
+    const t = (Store.data.tasks || []).find(x => x.id === s.taskId);
+    if (!t) return { key: 'gone', label: '原任务已删除' };
+    const map = {
+      todo: { key: 'todo', label: '未开始' },
+      progress: { key: 'editing', label: '进行中' },
+      done: { key: 'done', label: '已完成' },
+    };
+    return map[t.status] || { key: 'todo', label: '未开始' };
+  },
+
+  // 未完成在前 → 重要且紧急在前 → 有截止日的按日期升序 → 无截止日沉底
+  sortItems(list) {
+    return (list || []).slice().sort((a, b) => {
+      const ad = a.done ? 1 : 0, bd = b.done ? 1 : 0;
+      if (ad !== bd) return ad - bd;
+      const ah = a.level === 'high' ? 0 : 1, bh = b.level === 'high' ? 0 : 1;
+      if (ah !== bh) return ah - bh;
+      const adue = a.due || '9999-12-31', bdue = b.due || '9999-12-31';
+      if (adue !== bdue) return adue < bdue ? -1 : 1;
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
+  },
+
+  dueText(due) {
+    if (!due) return '';
+    const p = String(due).split('-');
+    if (p.length < 3) return due;
+    const today = new Date();
+    const todayStr = Utils.formatDate(today);
+    const same = due.slice(0, 4) === todayStr.slice(0, 4);
+    const base = same ? `${+p[1]}月${+p[2]}日` : `${p[0]}年${+p[1]}月${+p[2]}日`;
+    if (due === todayStr) return `${base}（今天）`;
+    const diff = Math.round((new Date(+p[0], +p[1] - 1, +p[2]) - new Date(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
+    if (diff < 0) return `${base}（逾期 ${-diff} 天）`;
+    if (diff <= 3) return `${base}（还剩 ${diff} 天）`;
+    return base;
+  },
+
+  render(projectId) {
+    const all = this.sortItems(Store.getFollowUps(projectId));
+    const open = all.filter(x => !x.done).length;
+    const card = Utils.el('div', { className: 'xfx-fu-card' });
+
+    const head = Utils.el('div', { className: 'xfx-rel-head' });
+    head.appendChild(Utils.el('div', { className: 'xfx-rel-title' }, [
+      Utils.el('span', { textContent: '📌' }),
+      Utils.el('span', { textContent: '跟进重要事宜' }),
+      Utils.el('span', {
+        className: 'xfx-rel-count' + (open ? ' warn' : ''),
+        textContent: open ? `${open} 项待跟进` : '全部已跟进',
+      }),
+    ]));
+
+    const act = Utils.el('div', { className: 'xfx-fu-acts' });
+    act.appendChild(Utils.el('button', {
+      className: 'xfx-fu-btn ghost', textContent: '🔗 关联剧集任务',
+      title: '从某个剧集里挑一个具体任务拉进来跟进',
+      onclick: () => this.openLinkPicker(projectId),
+    }));
+    act.appendChild(Utils.el('button', {
+      className: 'xfx-fu-btn primary', textContent: '＋ 手动录入',
+      title: '自己写一条需要跟进的事',
+      onclick: () => this.openForm(projectId, null),
+    }));
+    head.appendChild(act);
+    card.appendChild(head);
+
+    if (all.length === 0) {
+      card.appendChild(Utils.el('div', { className: 'xfx-rel-empty small' }, [
+        Utils.el('div', { textContent: '还没有需要重点跟进的事' }),
+        Utils.el('div', {
+          className: 'xfx-rel-empty-sub',
+          textContent: '「＋ 手动录入」自己写一条，或「🔗 关联剧集任务」把某个剧集里的具体任务拉进来',
+        }),
+      ]));
+      return card;
+    }
+
+    const list = Utils.el('div', { className: 'xfx-fu-list' });
+    all.forEach(item => {
+      const owner = item.ownerId ? Store.getUser(item.ownerId) : null;
+      const st = this.sourceStatus(item);
+      const lv = this.levelMeta(item.level);
+
+      const row = Utils.el('div', {
+        className: 'xfx-fu-row lv-' + item.level + (item.done ? ' done' : ''),
+      });
+
+      // 完成勾选
+      const cb = Utils.el('button', {
+        className: 'xfx-fu-check' + (item.done ? ' on' : ''),
+        title: item.done ? '标记为未跟进' : '标记为已跟进',
+        textContent: item.done ? '✓' : '',
+      });
+      cb.addEventListener('click', (e) => {
+        e.stopPropagation();
+        Store.updateFollowUp(projectId, item.id, { done: !item.done });
+        Views.render();
+      });
+      row.appendChild(cb);
+
+      const main = Utils.el('div', { className: 'xfx-fu-main' });
+
+      const topLine = Utils.el('div', { className: 'xfx-fu-top' });
+      topLine.appendChild(Utils.el('span', {
+        className: 'xfx-fu-level' + (item.level === 'high' ? ' high' : ''),
+        textContent: item.level === 'high' ? '🔥' : '·',
+        title: lv.label,
+      }));
+      topLine.appendChild(Utils.el('span', { className: 'xfx-fu-title', textContent: item.title || '（未命名事项）' }));
+      if (item.due) {
+        topLine.appendChild(Utils.el('span', {
+          className: 'xfx-fu-due' + (item.done ? '' : (this._isOverdue(item.due) ? ' over' : '')),
+          textContent: '📅 ' + this.dueText(item.due),
+        }));
+      }
+      main.appendChild(topLine);
+
+      if (item.note) {
+        main.appendChild(Utils.el('div', { className: 'xfx-fu-note', textContent: item.note }));
+      }
+
+      const meta = Utils.el('div', { className: 'xfx-fu-meta' });
+      if (item.source) {
+        const link = Utils.el('button', {
+          className: 'xfx-fu-src',
+          title: item.source.taskId ? '点击跳到这个任务所在的剧集' : '关联的剧集',
+          onclick: (e) => { e.stopPropagation(); this.jump(item.source); },
+        }, [
+          Utils.el('span', { textContent: '🔗' }),
+          Utils.el('span', {
+            className: 'xfx-fu-src-txt',
+            textContent: [item.source.episodeName, item.source.taskName].filter(Boolean).join(' · '),
+          }),
+        ]);
+        meta.appendChild(link);
+        if (st) {
+          meta.appendChild(Utils.el('span', {
+            className: 'xfx-fu-st st-' + st.key,
+            textContent: st.label,
+          }));
+        }
+      } else {
+        meta.appendChild(Utils.el('span', { className: 'xfx-fu-src manual', textContent: '✍️ 手动录入' }));
+      }
+      if (owner) {
+        meta.appendChild(Utils.el('span', { className: 'xfx-fu-owner' }, [
+          Utils.el('span', { className: 'xfx-fu-av', textContent: owner.avatar || '👤' }),
+          Utils.el('span', { textContent: owner.name }),
+        ]));
+      }
+
+      const ops = Utils.el('div', { className: 'xfx-fu-ops' });
+      ops.appendChild(Utils.el('button', {
+        className: 'xfx-fu-op', textContent: '编辑', title: '编辑这条跟进事项',
+        onclick: (e) => { e.stopPropagation(); this.openForm(projectId, item.id); },
+      }));
+      ops.appendChild(Utils.el('button', {
+        className: 'xfx-fu-op del', textContent: '删除', title: '删除这条跟进事项',
+        onclick: (e) => {
+          e.stopPropagation();
+          if (!confirm(`删除「${item.title || '未命名事项'}」？`)) return;
+          Store.deleteFollowUp(projectId, item.id);
+          Utils.showToast('已删除', 'success');
+          Views.render();
+        },
+      }));
+      meta.appendChild(ops);
+
+      main.appendChild(meta);
+      row.appendChild(main);
+      list.appendChild(row);
+    });
+    card.appendChild(list);
+    return card;
+  },
+
+  _isOverdue(due) {
+    if (!due) return false;
+    return due < Utils.formatDate(new Date());
+  },
+
+  // 跳到来源剧集
+  jump(source) {
+    if (!source || !source.episodeId) return;
+    Modals.close();
+    EpisodeFocus.go(source.episodeId);
+    setTimeout(() => Views.render(), 50);
+    Utils.showToast(`已定位到《${source.episodeName || '剧集'}》`, 'success');
+  },
+
+  /* ---------- 手动录入 / 编辑表单 ---------- */
+  openForm(projectId, itemId, preset) {
+    const existing = itemId ? (Store.getFollowUps(projectId) || []).find(x => x.id === itemId) : null;
+    const isNew = !existing;
+    const src = (existing && existing.source) || (preset && preset.source) || null;
 
     Modals.close();
     const overlay = Utils.el('div', {
       className: 'modal-overlay',
       onclick: (e) => { if (e.target === overlay) Modals.close(); },
     });
-    const modal = Utils.el('div', { className: 'modal modal-crew' });
+    const modal = Utils.el('div', { className: 'modal modal-rel' });
     modal.appendChild(Utils.el('div', { className: 'modal-header' }, [
-      Utils.el('div', { className: 'modal-title', textContent: '👥 编辑相关人员 · 角色' }),
+      Utils.el('div', { className: 'modal-title', textContent: (isNew ? '📌 新增跟进事项' : '📌 编辑跟进事项') }),
       Utils.el('button', { className: 'modal-close', textContent: '×', onclick: () => Modals.close() }),
     ]));
 
-    const body = Utils.el('div', { className: 'modal-body' });
-    body.appendChild(Utils.el('p', {
-      className: 'xfx-crew-tip',
-      textContent: '勾选成员并填写角色（如「剪辑」「负责人」），保存后显示在项目总览的「相关人员」里。',
-    }));
+    const body = Utils.el('div', { className: 'modal-body xfx-rel-form xfx-fu-form' });
 
-    const listBox = Utils.el('div', { className: 'xfx-crew-pick-list' });
-    users.forEach(u => {
-      const row = Utils.el('div', { className: 'xfx-crew-pick-row' });
-      const cb = Utils.el('input', { type: 'checkbox', className: 'xfx-crew-cb' });
-      cb.checked = Object.prototype.hasOwnProperty.call(picked, u.id);
-
-      const roleInput = Utils.el('input', {
-        type: 'text', className: 'xfx-crew-role-input', maxlength: '12',
-        placeholder: '角色，如 剪辑',
-      });
-      roleInput.value = picked[u.id] || '';
-      roleInput.disabled = !cb.checked;
-      roleInput.setAttribute('list', 'xfx-crew-roles');
-
-      const toggle = () => {
-        if (cb.checked) { picked[u.id] = picked[u.id] || ''; roleInput.disabled = false; }
-        else { delete picked[u.id]; roleInput.disabled = true; roleInput.value = ''; }
-        row.classList.toggle('on', cb.checked);
-      };
-      cb.addEventListener('change', toggle);
-      roleInput.addEventListener('input', () => {
-        if (cb.checked) picked[u.id] = roleInput.value;
-      });
-      row.addEventListener('click', (e) => {
-        // 已启用的角色输入框：让用户正常聚焦编辑，不干预
-        if (e.target === roleInput && !roleInput.disabled) return;
-        // 点击 checkbox 自身的默认行为已经切换过 checked，这里只同步 UI，避免重复取反
-        if (e.target === cb) { toggle(); return; }
-        // 点行内其它区域（含未启用的角色输入框）：切换勾选
-        cb.checked = !cb.checked;
-        toggle();
-      });
-      row.classList.toggle('on', cb.checked);
-
-      row.appendChild(cb);
-      row.appendChild(Utils.el('span', { className: 'xfx-crew-avatar', textContent: u.avatar || '👤' }));
-      row.appendChild(Utils.el('span', { className: 'xfx-crew-name', textContent: u.name }));
-      row.appendChild(roleInput);
-      listBox.appendChild(row);
+    const titleInput = Utils.el('input', {
+      type: 'text', className: 'xfx-rel-f-name', maxlength: '60',
+      placeholder: '要跟进的事，例：第 12 期封面对齐品牌色',
     });
+    titleInput.value = existing ? (existing.title || '') : (preset && preset.title) || '';
 
-    // 预设角色候选
-    const dl = Utils.el('datalist', { id: 'xfx-crew-roles' });
-    this.ROLE_PRESETS.forEach(r => dl.appendChild(Utils.el('option', { value: r })));
-    listBox.appendChild(dl);
-    body.appendChild(listBox);
+    const noteInput = Utils.el('textarea', {
+      className: 'xfx-rel-f-note', rows: '3', maxlength: '300',
+      placeholder: '一句话写清卡在哪、要谁配合。例：等设计返图，周四前没到就换备选封面',
+    });
+    noteInput.value = existing ? (existing.note || '') : '';
 
-    const foot = Utils.el('div', { className: 'modal-footer xfx-crew-foot' });
+    const ownerSel = Utils.el('select', { className: 'xfx-rel-f-status' });
+    ownerSel.appendChild(Utils.el('option', { value: '', textContent: '未指定' }));
+    Store.getUsers().forEach(u => {
+      ownerSel.appendChild(Utils.el('option', { value: u.id, textContent: `${u.avatar || ''} ${u.name}` }));
+    });
+    ownerSel.value = (existing && existing.ownerId) || '';
+
+    const dueInput = Utils.el('input', { type: 'date', className: 'xfx-rel-f-date' });
+    dueInput.value = (existing && existing.due) || '';
+
+    const levelSel = Utils.el('select', { className: 'xfx-rel-f-status' });
+    this.LEVELS.forEach(l => levelSel.appendChild(Utils.el('option', { value: l.key, textContent: l.label })));
+    levelSel.value = (existing && existing.level) || (preset && preset.level) || 'normal';
+
+    const row = (labelText, ctrl) => Utils.el('label', { className: 'xfx-rel-f-row' }, [
+      Utils.el('span', { className: 'xfx-rel-f-label', textContent: labelText }),
+      ctrl,
+    ]);
+
+    body.appendChild(row('事项', titleInput));
+    body.appendChild(row('备注', noteInput));
+    body.appendChild(row('跟进人', ownerSel));
+    body.appendChild(row('截止日', dueInput));
+    body.appendChild(row('重要度', levelSel));
+
+    // 来源（关联的任务）—— 可以在保存前直接就地解除关联
+    let keepSource = !!src;
+    const srcBox = Utils.el('div', { className: 'xfx-fu-form-src' });
+    const renderSrc = () => {
+      srcBox.innerHTML = '';
+      srcBox.classList.remove('muted');
+      if (keepSource && src) {
+        srcBox.appendChild(Utils.el('span', {
+          className: 'xfx-fu-src-txt',
+          textContent: '🔗 已关联：' + [src.episodeName, src.taskName].filter(Boolean).join(' · '),
+        }));
+        srcBox.appendChild(Utils.el('button', {
+          className: 'xfx-fu-op del', textContent: '取消关联', type: 'button',
+          onclick: (e) => { e.preventDefault(); keepSource = false; renderSrc(); },
+        }));
+      } else {
+        srcBox.classList.add('muted');
+        srcBox.appendChild(Utils.el('span', {
+          textContent: src
+            ? '已解除关联，保存后变为纯手动事项'
+            : '💡 这是纯手动事项；想关联剧集任务就关掉这里，点「🔗 关联剧集任务」',
+        }));
+      }
+    };
+    renderSrc();
+    body.appendChild(srcBox);
+
+    const doneCb = Utils.el('input', { type: 'checkbox' });
+    doneCb.checked = !!(existing && existing.done);
+    if (!isNew) {
+      body.appendChild(Utils.el('label', { className: 'xfx-fu-form-done' }, [
+        doneCb,
+        Utils.el('span', { textContent: '已跟进完成（勾上后会置灰并沉到最后）' }),
+      ]));
+    }
+
+    const foot = Utils.el('div', { className: 'modal-footer' });
     foot.appendChild(Utils.el('button', {
-      className: 'btn btn-ghost', textContent: '取消',
-      onclick: () => Modals.close(),
+      className: 'btn btn-ghost', textContent: '取消', onclick: () => Modals.close(),
     }));
     foot.appendChild(Utils.el('button', {
-      className: 'btn btn-primary', textContent: '保存',
+      className: 'btn btn-primary', textContent: isNew ? '添加' : '保存',
       onclick: () => {
-        const members = Object.keys(picked).map(uid => ({
-          userId: uid,
-          role: String(picked[uid] || '').trim() || '成员',
-        }));
-        Store.setIpCrew(projectId, members);
+        const title = String(titleInput.value || '').trim();
+        if (!title) {
+          Utils.showToast('先写一句「什么事」再保存', 'warning');
+          titleInput.focus();
+          return;
+        }
+        const payload = {
+          title: title,
+          note: String(noteInput.value || '').trim().slice(0, 300),
+          ownerId: ownerSel.value || '',
+          due: dueInput.value || '',
+          level: levelSel.value,
+          source: keepSource ? src : null,
+        };
+        if (isNew) Store.addFollowUp(projectId, payload);
+        else Store.updateFollowUp(projectId, itemId, Object.assign({}, payload, { done: doneCb.checked }));
         Modals.close();
-        Utils.showToast(`相关人员已更新（${members.length} 人）`, 'success');
+        Utils.showToast(isNew ? '已加入跟进清单' : '已更新', 'success');
         Views.render();
       },
     }));
     body.appendChild(foot);
+
     modal.appendChild(body);
     overlay.appendChild(modal);
     document.getElementById('modalContainer').appendChild(overlay);
+    setTimeout(() => { try { titleInput.focus(); } catch (e) { /* ignore */ } }, 50);
   },
 
-  render(projectId) {
-    const members = Store.getIpCrew(projectId);
-    const card = Utils.el('div', { className: 'xfx-crew-card' });
+  /* ---------- 从剧集里挑一个任务关联过来 ---------- */
+  openLinkPicker(projectId) {
+    const eps = (Store.getEpisodes(projectId) || []).slice();
 
-    const head = Utils.el('div', { className: 'xfx-rel-head' });
-    head.appendChild(Utils.el('div', { className: 'xfx-rel-title' }, [
-      Utils.el('span', { textContent: '👥' }),
-      Utils.el('span', { textContent: '相关人员' }),
+    Modals.close();
+    const overlay = Utils.el('div', {
+      className: 'modal-overlay',
+      onclick: (e) => { if (e.target === overlay) Modals.close(); },
+    });
+    const modal = Utils.el('div', { className: 'modal modal-rel xfx-fu-picker-modal' });
+    modal.appendChild(Utils.el('div', { className: 'modal-header' }, [
+      Utils.el('div', { className: 'modal-title', textContent: '🔗 关联剧集里的任务' }),
+      Utils.el('button', { className: 'modal-close', textContent: '×', onclick: () => Modals.close() }),
     ]));
-    head.appendChild(Utils.el('button', {
-      className: 'xfx-crew-edit', textContent: members.length ? '编辑' : '＋ 添加',
-      onclick: () => this.openEditor(projectId),
-    }));
-    card.appendChild(head);
 
-    if (members.length === 0) {
-      card.appendChild(Utils.el('div', { className: 'xfx-rel-empty small' }, [
-        Utils.el('div', { textContent: '还没有指定相关人员' }),
-        Utils.el('div', {
-          className: 'xfx-rel-empty-sub',
-          textContent: '点右上角「＋ 添加」，从成员库里选人并填角色',
-        }),
+    const body = Utils.el('div', { className: 'modal-body xfx-fu-picker' });
+
+    if (eps.length === 0) {
+      body.appendChild(Utils.el('div', { className: 'xfx-rel-empty small' }, [
+        Utils.el('div', { textContent: '这个项目还没有剧集' }),
+        Utils.el('div', { className: 'xfx-rel-empty-sub', textContent: '先去建一个剧集，再回来关联具体任务' }),
       ]));
-      return card;
+    } else {
+      const hint = Utils.el('div', { className: 'xfx-fu-picker-tip' });
+      hint.appendChild(Utils.el('span', { textContent: '点任意一个任务即可拉进跟进清单，会自动带上「剧集 · 任务」的名字。' }));
+      body.appendChild(hint);
+
+      // 未完成剧集在前
+      eps.sort((a, b) => {
+        const A = (a.status === 'done' || a.progress >= 100) ? 1 : 0;
+        const B = (b.status === 'done' || b.progress >= 100) ? 1 : 0;
+        if (A !== B) return A - B;
+        return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+      });
+
+      eps.forEach(ep => {
+        const tasks = Store.getTasks(ep.id) || [];
+        const grp = Utils.el('div', { className: 'xfx-fu-pk-grp' });
+        grp.appendChild(Utils.el('div', { className: 'xfx-fu-pk-ep' }, [
+          Utils.el('span', { className: 'xfx-fu-pk-ep-name', textContent: ep.name }),
+          Utils.el('span', { className: 'xfx-fu-pk-ep-cnt', textContent: tasks.length ? `${tasks.length} 项` : '无任务' }),
+        ]));
+
+        if (tasks.length === 0) {
+          grp.appendChild(Utils.el('div', { className: 'xfx-fu-pk-none', textContent: '这个剧集还没有任务' }));
+        }
+        tasks.forEach(t => {
+          const stMap = { todo: '未开始', progress: '进行中', done: '已完成' };
+          const btn = Utils.el('button', { className: 'xfx-fu-pk-task st-' + (t.status === 'done' ? 'done' : t.status === 'progress' ? 'editing' : 'todo') }, [
+            Utils.el('span', { className: 'xfx-fu-pk-task-name', textContent: t.name }),
+            Utils.el('span', { className: 'xfx-fu-pk-task-st', textContent: stMap[t.status] || '未开始' }),
+            Utils.el('span', {
+              className: 'xfx-fu-pk-task-who',
+              textContent: t.assigneeId ? (Store.getUser(t.assigneeId) || {}).name || '' : '',
+            }),
+          ]);
+          btn.addEventListener('click', () => {
+            this.openForm(projectId, null, {
+              source: {
+                episodeId: ep.id,
+                taskId: t.id,
+                episodeName: ep.name,
+                taskName: t.name,
+              },
+              title: `${ep.name} · ${t.name}`,
+              level: 'normal',
+            });
+          });
+          grp.appendChild(btn);
+        });
+        body.appendChild(grp);
+      });
     }
 
-    const grid = Utils.el('div', { className: 'xfx-crew-grid' });
-    members.forEach(m => {
-      const u = Store.getUser(m.userId);
-      const cell = Utils.el('div', { className: 'xfx-crew-cell' });
-      cell.appendChild(Utils.el('span', { className: 'xfx-crew-avatar lg', textContent: (u && u.avatar) || '👤' }));
-      cell.appendChild(Utils.el('div', { className: 'xfx-crew-info' }, [
-        Utils.el('div', { className: 'xfx-crew-name', textContent: (u && u.name) || '已移除的成员' }),
-        Utils.el('div', { className: 'xfx-crew-role', textContent: m.role || '成员' }),
-      ]));
-      grid.appendChild(cell);
-    });
-    card.appendChild(grid);
-    return card;
+    const foot = Utils.el('div', { className: 'modal-footer' });
+    foot.appendChild(Utils.el('button', {
+      className: 'btn btn-ghost', textContent: '关闭', onclick: () => Modals.close(),
+    }));
+    foot.appendChild(Utils.el('button', {
+      className: 'btn btn-primary', textContent: '＋ 改成手动录入',
+      onclick: () => this.openForm(projectId, null),
+    }));
+    body.appendChild(foot);
+
+    modal.appendChild(body);
+    overlay.appendChild(modal);
+    document.getElementById('modalContainer').appendChild(overlay);
   },
 };
 
@@ -3514,7 +3957,7 @@ const Views = {
     const tabs = [
       { id: 'release', name: '发布排期', icon: '🚀' },
       { id: 'episodes', name: '剧集', icon: '🎬' },
-      { id: 'crew', name: '相关人员', icon: '👥' },
+      { id: 'followups', name: '跟进重要事宜', icon: '📌' },
       { id: 'topics', name: '选题库', icon: '💡' },
     ];
 
@@ -3588,7 +4031,7 @@ const Views = {
       release: '.xfx-rel-card',
       // 非 IP 项目没有 xfx-ep-card，退化为常规剧集卡片
       episodes: '.xfx-ep-card, .episode-card, .episodes-section, .project-view',
-      crew: '.xfx-crew-card',
+      followups: '.xfx-fu-card',
       topics: '.xfx-tp-card',
     };
     const sel = map[key];
@@ -3699,7 +4142,7 @@ const Views = {
 
         const duo = Utils.el('div', { className: 'xfx-duo' });
         duo.appendChild(EpisodePanel.render(project.id));
-        duo.appendChild(CrewPanel.render(project.id));
+        duo.appendChild(FollowUpPanel.render(project.id));
         wrapper.appendChild(duo);
       }
     }
