@@ -3,8 +3,8 @@
    ============================================ */
 
 /* ===== 应用版本（v3.0.0 起正式加版本号机制）===== */
-window.__APP_VERSION__ = 'v3.10.0';
-window.__APP_BUILD_DATE__ = '2026-10-28';
+window.__APP_VERSION__ = 'v3.10.1';
+window.__APP_BUILD_DATE__ = '2026-10-29';
 
 /* ===== 内置云端配置（v3.8.11）=====
    ⚠️ 只有这两项可以内置，邀请码绝对不要写在这里。
@@ -7107,6 +7107,23 @@ const HourlySchedule = {
     const task = Store.getTask(c.sourceTaskId);
     return !!(task && task.status === 'done');
   },
+  // v3.10.1：剧集在总览里被标记为「已完成」→ 整个剧集（含其下所有任务）都不必再拆解/导入
+  // 判定口径与总览「🏆 已完成剧集」一致：status === 'done'；兼容 progress 为 100 或「已完成」文案
+  isEpisodeDone(ep) {
+    if (!ep) return false;
+    if (ep.status === 'done' || ep.status === '已完成') return true;
+    const p = ep.progress;
+    if (p === 'done' || p === '已完成') return true;
+    return Number(p) >= 100;
+  },
+  // v3.10.1：容器的来源剧集已完结 → 即使个别任务状态没同步，也不该再出现在待拆解区
+  isSourceEpisodeDone(c) {
+    if (!c.sourceTaskId || typeof Store === 'undefined' || !Store.data) return false;
+    const task = Store.getTask(c.sourceTaskId);
+    if (!task) return false;
+    const ep = Store.getEpisode(task.episodeId);
+    return this.isEpisodeDone(ep);
+  },
   // 当前窗口绑定的用户 id；旧数据未配置 ownerUserId 的容器根据 sourceTask 的 assignees 推断
   _currentUserId() {
     if (this._window && this._window.assignedUserId) return this._window.assignedUserId;
@@ -7141,11 +7158,15 @@ const HourlySchedule = {
   },
   // 待拆解池中可见的容器：
   // ① 来源任务在项目层已完成 → 不用再拆
-  // ② v3.9.2：工期已拆完（累计小时 >= 总工期）→ 排完自动撤下，不必手动删除
-  // ③ 不属于本窗口成员 → 归别人的日程
+  // ② v3.10.1：来源剧集在总览已标记完成 → 整个剧集都不用再拆（即使个别任务状态未同步）
+  // ③ v3.9.2：工期已拆完（累计小时 >= 总工期）→ 排完自动撤下，不必手动删除
+  // ④ 不属于本窗口成员 → 归别人的日程
   visibleContainers() {
-    return this.state.containers.filter(c => !this.isSourceDone(c) && !this.isSplitDone(c) && this._passesOwner(c));
+    return this.state.containers.filter(c =>
+      !this.isSourceDone(c) && !this.isSourceEpisodeDone(c) && !this.isSplitDone(c) && this._passesOwner(c));
   },
+  // 已完成/已完结相关的隐藏原因（用于空态说明，避免重复计数）
+  isDoneHidden(c) { return this.isSourceDone(c) || this.isSourceEpisodeDone(c); },
   refreshStatuses() {
     this.state.containers.forEach(c => {
       const split = this.containerSplits(c);
@@ -7353,10 +7374,11 @@ const HourlySchedule = {
     const root = this._root.querySelector('#xfxHyGroups');
     const groups = {};
     const visible = this.visibleContainers();
-    const hiddenDone = this.state.containers.filter(c => this.isSourceDone(c)).length;
-    // v3.9.2：已拆完自动隐藏的数量（已排除来源任务已完成的那部分，避免重复计数）
-    const hiddenSplit = this.state.containers.filter(c => !this.isSourceDone(c) && this.isSplitDone(c)).length;
-    const hiddenOwner = this.state.containers.filter(c => !this.isSourceDone(c) && !this.isSplitDone(c) && !this._passesOwner(c)).length;
+    // v3.10.1：来源任务已完成 或 来源剧集已在总览标记完成，都算「已完成」这一类
+    const hiddenDone = this.state.containers.filter(c => this.isDoneHidden(c)).length;
+    // v3.9.2：已拆完自动隐藏的数量（已排除已完成的那部分，避免重复计数）
+    const hiddenSplit = this.state.containers.filter(c => !this.isDoneHidden(c) && this.isSplitDone(c)).length;
+    const hiddenOwner = this.state.containers.filter(c => !this.isDoneHidden(c) && !this.isSplitDone(c) && !this._passesOwner(c)).length;
     const hiddenTotal = this.state.containers.length - visible.length;
     visible.forEach(c => {
       const k = this.groupIdOf(c);
@@ -7382,7 +7404,7 @@ const HourlySchedule = {
     // 把「为什么列表是空的」说清楚，避免让人以为数据丢了
     const reasons = [];
     if (hiddenSplit > 0) reasons.push(`${hiddenSplit} 个容器已拆完工时`);
-    if (hiddenDone > 0) reasons.push(`${hiddenDone} 个容器因项目层任务已完成`);
+    if (hiddenDone > 0) reasons.push(`${hiddenDone} 个容器因项目层任务或剧集已完成`);
     if (hiddenOwner > 0) reasons.push(`${hiddenOwner} 个容器未分配到本窗口`);
     const emptyTip = reasons.length
       ? `${reasons.join('、')}，已自动移出待拆解列表`
@@ -8178,6 +8200,14 @@ const HourlySchedule = {
       this.openAlertModal('暂无项目', '请先在原项目层添加剧集和任务，再来导入容器');
       return;
     }
+    // v3.10.1：所有剧集都已在总览标记「已完成」时，不再弹出空列表，直接说明原因
+    const hasOpenEpisode = projects.some(p =>
+      Store.getEpisodes(p.id).some(ep => !this.isEpisodeDone(ep)));
+    if (!hasOpenEpisode) {
+      this.openAlertModal('没有可导入的剧集',
+        '所有剧集都已在总览标记为「已完成」，无需再导入拆解。<br>如需重新拆解，请先到总览取消对应剧集的完成状态。');
+      return;
+    }
 
     const mask = document.createElement('div');
     mask.className = 'xfx-hy-mask';
@@ -8185,7 +8215,7 @@ const HourlySchedule = {
       <div class="xfx-hy-modal xfx-hy-modal-wide" style="width:720px" onclick="event.stopPropagation()">
         <div class="xfx-hy-modal-head">
           <div class="xfx-hy-modal-title">从项目层导入任务容器</div>
-          <div class="xfx-hy-modal-sub">勾选项目层任务，每条创建一个日程层容器（默认总工期 1 h，可在弹窗后手动拆解）；已完成的任务置灰不可选</div>
+          <div class="xfx-hy-modal-sub">勾选项目层任务，每条创建一个日程层容器（默认总工期 1 h，可在弹窗后手动拆解）；已完成的任务置灰不可选；<b>在总览里已标记完成的剧集不再出现</b></div>
         </div>
         <div class="xfx-hy-modal-body" style="padding:0">
           <div class="xfx-hy-imp-tabs" id="xfxHyImpTabs"></div>
@@ -8208,28 +8238,34 @@ const HourlySchedule = {
     const createBtn = mask.querySelector('#xfxHyImpCreateBtn');
 
     const selected = new Set();
-    let activeProject = projects[0].id;
+    // v3.10.1：可导入剧集 = 未完结剧集。总览里标记「已完成」的剧集整集不再出现，其下任务也不再列出
+    const importableEps = (pid) => Store.getEpisodes(pid).filter(ep => !this.isEpisodeDone(ep));
+    const firstOpen = projects.find(p => importableEps(p.id).length > 0);
+    let activeProject = firstOpen ? firstOpen.id : projects[0].id;
     const collapsedEps = new Set();
 
     const renderTabs = () => {
       tabsBox.innerHTML = projects.map(p => {
-        const epCount = Store.getEpisodes(p.id).length;
-        const allTasks = Store.getEpisodes(p.id).reduce((s, ep) => s + Store.getTasks(ep.id).length, 0);
-        const doneCount = Store.getEpisodes(p.id).reduce((s, ep) => s + Store.getTasks(ep.id).filter(t => t.status === 'done').length, 0);
-        const taskCount = allTasks - doneCount;
+        const eps = importableEps(p.id);
+        const epCount = eps.length;
+        const finishedEpCount = Store.getEpisodes(p.id).length - epCount;
+        const taskCount = eps.reduce((s, ep) => s + Store.getTasks(ep.id).filter(t => t.status !== 'done').length, 0);
         return `
           <div class="xfx-hy-imp-tab ${p.id === activeProject ? 'xfx-hy-imp-tab-on' : ''}" onclick="HourlySchedule._impShowTab('${p.id}')">
             <span class="xfx-hy-imp-dot" style="background:${this.escapeHtml(p.color)}"></span>
             <span>${this.escapeHtml(p.name)}</span>
-            <span class="xfx-hy-imp-tab-count">${epCount} 集 / 可导入 ${taskCount} 任务${doneCount ? ` · 已完成 ${doneCount}` : ''}</span>
+            <span class="xfx-hy-imp-tab-count">${epCount} 集 / 可导入 ${taskCount} 任务${finishedEpCount ? ` · 已完结 ${finishedEpCount} 集` : ''}</span>
           </div>`;
       }).join('');
     };
 
     const renderList = () => {
-      const episodes = Store.getEpisodes(activeProject);
+      const episodes = importableEps(activeProject);
       if (episodes.length === 0) {
-        listBox.innerHTML = '<div class="xfx-hy-empty-tip" style="padding:32px 12px">该项目暂无剧集<br><span style="font-size:11px;color:var(--xfx-text-3)">先去侧边栏"小福馨IP / 涛哥IP / 图书项目"添加剧集和任务后再来</span></div>';
+        const total = Store.getEpisodes(activeProject).length;
+        listBox.innerHTML = total === 0
+          ? '<div class="xfx-hy-empty-tip" style="padding:32px 12px">该项目暂无剧集<br><span style="font-size:11px;color:var(--xfx-text-3)">先去侧边栏"小福馨IP / 涛哥IP / 图书项目"添加剧集和任务后再来</span></div>'
+          : '<div class="xfx-hy-empty-tip" style="padding:32px 12px">该项目的剧集已全部完成<br><span style="font-size:11px;color:var(--xfx-text-3)">这些剧集已在总览标记为「已完成」，无需再导入拆解</span></div>';
         return;
       }
       listBox.innerHTML = episodes.map(ep => {
@@ -8289,6 +8325,7 @@ const HourlySchedule = {
       refreshAfterToggle();
     };
     this._impSelectAllInEp = (epid) => {
+      if (this.isEpisodeDone(Store.getEpisode(epid))) return; // 已完结剧集不参与导入
       Store.getTasks(epid).forEach(t => { if (t.status !== 'done') selected.add(t.id); });
       refreshAfterToggle();
       // 重渲染列表以便 checkbox UI 同步
@@ -8317,6 +8354,7 @@ const HourlySchedule = {
         const task = Store.getTask(taskId);
         if (!task) return;
         if (task.status === 'done') return; // 已完成任务不再导入待拆解
+        if (this.isEpisodeDone(Store.getEpisode(task.episodeId))) return; // v3.10.1：所属剧集已完结
         const project = Store.getProject(task.projectId);
         const ep = Store.getEpisode(task.episodeId);
         const projName = project ? project.name : (task.projectId || '');
