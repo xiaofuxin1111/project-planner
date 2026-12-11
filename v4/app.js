@@ -724,10 +724,13 @@ function planSumHTML() {
     `<span>待排入周计划<b class="num">${pend}</b>步</span>`;
 }
 
+const ST_LABEL = { todo: '待办', doing: '进行中', done: '已完成' };
+let statusEdit = null;      // { epId, index } —— 正在改状态的那一行
+
 function stepsHTML(e) {
   const done = e.steps.filter(s => s.status === 'done');
   const rest = e.steps.filter(s => s.status !== 'done');
-  const ST = { done: '已完成', doing: '进行中', todo: '待办' };
+  const ST = ST_LABEL;
   const row = s => {
     const i = e.steps.indexOf(s);
     const cfList = conflictOf(e, i);
@@ -735,11 +738,15 @@ function stepsHTML(e) {
       ? `<span class="cf" title="与 ${esc(cfList.join('、'))} 撞车：同一人、同一天、时段重叠">冲突</span>` : '';
     const date = s.weekPlan ? s.weekPlan.date : s.date;
     const slot = s.weekPlan ? SLOT[s.weekPlan.slot] : SLOT[s.slot];
-    return `<div class="sr ${s.status}"><span class="ix num">${i + 1}</span>` +
+    const editing = statusEdit && statusEdit.epId === e.id && statusEdit.index === i;
+    return `<div class="sr ${s.status}${editing ? ' editing' : ''}"><span class="ix num">${i + 1}</span>` +
       `<span class="nm">${esc(s.name)}${conf}</span>` +
       `<span class="meta"><span class="who"><span class="av">${memOf(s.assigneeId).short}</span>${esc(memOf(s.assigneeId).name)}</span>` +
       `<span class="tm num"><span class="num">${fmtMD(date)} ${wdOf(date)}</span>${date === todayISO() ? ' <span style="color:var(--teal)">今天</span>' : ''}<span class="sl">${esc(slot || '')}</span></span></span>` +
-      `<span class="c"><span class="pill ${s.status}">${ST[s.status]}</span></span>` +
+      `<span class="c">${editing
+        ? `<span class="stpick">${['todo', 'doing', 'done'].map(k =>
+            `<button type="button" data-act="setStatus" data-e="${e.id}" data-i="${i}" data-s="${k}" aria-pressed="${s.status === k}">${ST[k]}</button>`).join('')}</span>`
+        : `<button type="button" class="pill ${s.status}" data-act="openStatus" data-e="${e.id}" data-i="${i}" title="点一下改状态">${ST[s.status]}</button>`}</span>` +
       `<span class="ops"><button type="button" data-act="editStep" data-e="${e.id}" data-i="${i}">编辑</button><button type="button" class="del" data-act="delStep" data-e="${e.id}" data-i="${i}">删除</button></span></div>`;
   };
   return `<div class="steps">` +
@@ -921,6 +928,12 @@ function bindPlan() {
     render();
   };
 
+  document.getElementById('list').addEventListener('click', ev => {
+    if (statusEdit && !ev.target.closest('.stpick') && !ev.target.closest('[data-act="openStatus"]')) {
+      statusEdit = null; render();
+    }
+  });
+
   document.getElementById('list').addEventListener('keydown', ev => {
     const el = ev.target.closest('.eh');
     if (el && (ev.key === 'Enter' || ev.key === ' ')) {
@@ -939,6 +952,19 @@ function bindPlan() {
 
     if (act === 'tog') { openEp[e.id] = !openEp[e.id]; render(); }
     else if (act === 'doneTog') { showDone[e.id] = !showDone[e.id]; render(); }
+    else if (act === 'openStatus') { statusEdit = { epId: e.id, index: +el.dataset.i }; render(); }
+    else if (act === 'setStatus') {
+      const i = +el.dataset.i, st = el.dataset.s;
+      const step = e.steps[i];
+      if (step) {
+        step.status = st;
+        // 改成已完成时把折叠区打开，不然这一行会「消失」，看着像没生效
+        if (st === 'done') showDone[e.id] = true;
+      }
+      statusEdit = null;
+      openEp[e.id] = true;
+      Store.save(); render();
+    }
     else if (act === 'finish') {
       const n = e.steps.filter(s => s.status !== 'done').length;
       ask(`完结「${e.name}」`, (n ? `还有 ${n} 步没完成，会一并标为已完成。` : '所有步骤都已完成。') + '项目会移到「已完成」，之后可以撤销。', '完结', false, () => {
@@ -1106,7 +1132,7 @@ function pageMembers() {
     <aside class="card roster" id="roster">${rosterHTML(rows)}</aside>
     <section class="card prof" id="prof">${profHTML(rows)}</section>
   </div>
-</div>`;
+</div>` + memberDialog();
 }
 
 function rosterHTML(rows) {
@@ -1144,6 +1170,48 @@ function profHTML(rows) {
     <div class="psec"><h3>当前在办</h3>${table}</div>`;
 }
 
+function memberDialog() {
+  return `<dialog id="dlgMem" aria-labelledby="memT">
+  <h3 id="memT">编辑成员</h3>
+  <p class="hint" id="memH">名字改完，项目计划、每日计划里所有地方都会跟着变。</p>
+  <div class="field"><label for="memName">名字</label><input class="inp" id="memName" placeholder="例如：小福馨"></div>
+  <div class="field"><label for="memShort">头像里的字</label><input class="inp" id="memShort" maxlength="2" style="max-width:120px" placeholder="一个字，如「福」"></div>
+  <div class="field"><label for="memRole">角色</label><input class="inp" id="memRole" placeholder="例如：内容主理 · 创始人"></div>
+  <div class="field"><span class="lb">分组</span>
+    <div class="seg2" id="memType">
+      <button type="button" data-t="internal">内部成员</button>
+      <button type="button" data-t="external">外部协作</button>
+    </div></div>
+  <div class="dfoot">
+    <button type="button" class="btn dgr" id="memDel" style="margin-right:auto">删除这个成员</button>
+    <button type="button" class="btn" id="memCancel">取消</button>
+    <button type="button" class="btn pri" id="memOk">保存</button>
+  </div>
+</dialog>`;
+}
+
+let memMode = { type: 'edit', id: '' };
+
+function openMemberDialog(mode, id) {
+  memMode = { type: mode, id: id || '' };
+  const isNew = mode === 'new';
+  const m = isNew
+    ? { name: '', short: '', role: '', type: 'internal' }
+    : (D().members.find(x => x.id === id) || { name: '', short: '', role: '', type: 'internal' });
+
+  document.getElementById('memT').textContent = isNew ? '邀请成员' : '编辑资料';
+  document.getElementById('memH').textContent = isNew
+    ? '填个名字就行，头像里的字不填会自动取名字第一个字。'
+    : '名字改完，项目计划、每日计划里所有地方都会跟着变。';
+  document.getElementById('memName').value = m.name;
+  document.getElementById('memShort').value = m.short;
+  document.getElementById('memRole').value = m.role;
+  document.querySelectorAll('#memType button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === m.type));
+  document.getElementById('memDel').style.display = isNew ? 'none' : '';
+  document.getElementById('dlgMem').showModal();
+  document.getElementById('memName').focus();
+}
+
 function bindMembers() {
   document.getElementById('roster').addEventListener('click', e => {
     const b = e.target.closest('.ritem'); if (!b) return;
@@ -1153,9 +1221,54 @@ function bindMembers() {
     document.getElementById('prof').innerHTML = profHTML(rows);
   });
   document.getElementById('prof').addEventListener('click', e => {
-    if (e.target.closest('[data-act=edit]')) toast('编辑资料在阶段三开放，现在先在项目设置里改负责人');
+    if (e.target.closest('[data-act=edit]')) openMemberDialog('edit', memberSel);
   });
-  document.getElementById('invite').onclick = () => toast('邀请成员在阶段三开放');
+  document.getElementById('invite').onclick = () => openMemberDialog('new');
+
+  document.getElementById('memType').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    document.querySelectorAll('#memType button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  });
+  document.getElementById('memCancel').onclick = () => document.getElementById('dlgMem').close();
+
+  document.getElementById('memOk').onclick = () => {
+    const name = document.getElementById('memName').value.trim();
+    if (!name) { document.getElementById('memName').focus(); return; }
+    const short = document.getElementById('memShort').value.trim() || name.slice(0, 1);
+    const role = document.getElementById('memRole').value.trim();
+    const type = (document.querySelector('#memType button[aria-pressed="true"]') || {}).dataset
+      ? document.querySelector('#memType button[aria-pressed="true"]').dataset.t : 'internal';
+
+    if (memMode.type === 'new') {
+      const m = { id: uid('u'), name, short, role, type, enabled: true };
+      D().members.push(m);
+      memberSel = m.id;
+      toast(`已添加「${name}」`);
+    } else {
+      const m = D().members.find(x => x.id === memMode.id);
+      if (m) { m.name = name; m.short = short; m.role = role; m.type = type; toast('已保存，相关的地方都跟着改了'); }
+    }
+    Store.save();
+    document.getElementById('dlgMem').close();
+    render();
+  };
+
+  document.getElementById('memDel').onclick = () => {
+    const m = D().members.find(x => x.id === memMode.id);
+    if (!m) return;
+    if (D().members.length <= 1) { toast('至少留一个成员'); return; }
+    let used = 0;
+    D().episodes.forEach(e => e.steps.forEach(s => { if (s.assigneeId === m.id) used++; }));
+    D().projects.forEach(pr => pr.steps.forEach(s => { if (s.assigneeId === m.id) used++; }));
+    const msg = used ? `还有 ${used} 处任务或模板指着他，删掉后会显示成「未知」。` : '删掉后不能恢复。';
+    if (!confirm(`删除「${m.name}」？\n${msg}`)) return;
+    D().members.splice(D().members.indexOf(m), 1);
+    if (memberSel === m.id) memberSel = (D().members[0] || {}).id || '';
+    Store.save();
+    document.getElementById('dlgMem').close();
+    render();
+    toast(`已删除「${m.name}」`);
+  };
 }
 
 /* ==========================================================================
