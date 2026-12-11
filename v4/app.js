@@ -39,7 +39,9 @@ const ICON = {
   chev: '<svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg>',
   chevR: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
-  undo: '<svg viewBox="0 0 24 24"><path d="M7 11H15.5a4.500 4.500 0 010 9H12M7 11l4-4M7 11l4 4"/></svg>'
+  undo: '<svg viewBox="0 0 24 24"><path d="M7 11H15.5a4.500 4.500 0 010 9H12M7 11l4-4M7 11l4 4"/></svg>',
+  left: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
+  right: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>'
 };
 const toast = m => {
   const t = document.getElementById('toast');
@@ -277,24 +279,26 @@ function syncPill() {
   const s = Supa.status;
   const map = { online: ['on', '已同步'], connecting: ['busy', '同步中'], offline: ['off', '未连接'] };
   const [cls, label] = map[s] || map.offline;
-  return `<button class="sync ${cls}" id="syncBtn" aria-live="polite"><i></i><span id="syncTxt">${label}</span></button>`;
+  return `<button class="sync ${cls}" id="syncBtn" aria-live="polite" title="点开看云端设置"><i></i><span id="syncTxt">${label}</span></button>`;
 }
 
 function topBar(opts) {
   const o = opts || {};
-  const today = todayISO();
-  const week = o.week ? `<div class="ctl wk"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg><span class="num">${fmtMD(weekStart(today))} – ${fmtMD(addDays(weekStart(today), 6))}</span><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>` : '';
-  const cloud = o.sync
-    ? `${syncPill()}<button class="ctl cloud" id="cloudBtn"><svg viewBox="0 0 24 24"><path d="M7.500 18.500a4 4 0 01-.500-7.970 5.500 5.500 0 0110.600-1.400A3.750 3.750 0 0118 18.500z"/></svg><span>云端设置</span></button>`
+  const ws = weekStart(todayISO());
+  // 周切换只在需要��页面出现；它贴着日期，不再单独占一个盒子
+  const week = o.week
+    ? `<div class="wknav"><button aria-label="上一周">${ICON.left}</button><span>${fmtMD(ws)} – ${fmtMD(addDays(ws, 6))}</span><button aria-label="下一周">${ICON.right}</button></div>`
     : '';
+  // 同步状态本身可点，点开就是云端设置——低频操作不再常驻顶栏
+  const status = o.sync ? syncPill() : '';
   return `<header class="top">
-      <span class="date num">${clockHTML()}</span>
-      <span class="sp"></span>
+      <span class="tdate">${clockHTML()}</span>
       ${week}
-      <button class="ctl sq" aria-label="搜索"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.200-4.200"/></svg></button>
-      <button class="ctl sq" aria-label="通知"><svg viewBox="0 0 24 24"><path d="M6 17v-6a6 6 0 0112 0v6l1.500 2h-15zM10 21h4"/></svg></button>
-      <div class="ctl usr"><span class="av">福</span><span class="uname">小福馨</span><svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg></div>
-      ${cloud}
+      <span class="sp"></span>
+      <button class="icobtn" aria-label="搜索"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.200-4.200"/></svg></button>
+      <button class="icobtn" aria-label="通知"><svg viewBox="0 0 24 24"><path d="M6 17v-6a6 6 0 0112 0v6l1.500 2h-15zM10 21h4"/></svg></button>
+      ${status ? '<span class="tsep"></span>' + status : ''}
+      <button class="tusr" aria-label="当前用户"><span class="av">福</span><span class="nm">小福馨</span><svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg></button>
     </header>`;
 }
 
@@ -486,7 +490,7 @@ function pageHome() {
       <div class="tscroll"><div id="todos">${todoListHTML()}</div>${doneTodos ? `<div class="dhead">已完成 ${doneTodos}</div><div id="todoDone">${todoDoneHTML()}</div>` : '<div id="todoDone"></div>'}</div>
     </section>
   </div>
-</div>` + cloudDialog();
+</div>`;
 }
 
 function todoRow(t) {
@@ -594,7 +598,6 @@ function bindHome() {
     }
   });
 
-  bindCloudDialog();
 }
 
 /* 云端设置弹窗 */
@@ -695,7 +698,7 @@ function makeEpisode(projectId, publishDate, name) {
 }
 
 function pagePlan() {
-  return `${topBar()}
+  return `${topBar({ sync: true })}
 <div id="pg-plan" class="pg">
   <div class="phead">
     <div><h1>项目计划</h1><div class="sum" id="sum">${planSumHTML()}</div></div>
@@ -1122,7 +1125,7 @@ function pageMembers() {
   const rows = memberData();
   const out = D().members.filter(m => m.type === 'external' && m.enabled !== false).length;
   const due = rows.reduce((n, r) => n + r.due, 0);
-  return `${topBar()}
+  return `${topBar({ sync: true })}
 <div id="pg-members" class="pg">
   <div class="phead">
     <div><h1>成员与分工</h1><div class="sum"><span>成员<b class="num">${D().members.filter(m => m.enabled !== false).length}</b>位</span><span>外部协作<b class="num">${out}</b>位</span><span>本周在办<b class="num">${due}</b>项</span></div></div>
@@ -1279,7 +1282,7 @@ let projSel = '';
 function pageSettings() {
   if (!projSel || !D().projects.some(p => p.id === projSel)) projSel = (D().projects[0] || {}).id || '';
   const total = D().projects.reduce((n, p) => n + p.steps.length, 0);
-  return `${topBar()}
+  return `${topBar({ sync: true })}
 <div id="pg-settings" class="pg">
   <div class="phead">
     <div><h1>项目设置</h1><div class="sum"><span>项目<b class="num">${D().projects.length}</b>个</span><span>工作流模板<b class="num">${D().projects.length}</b>套</span><span>共<b class="num">${total}</b>步</span></div></div>
@@ -1458,7 +1461,7 @@ function bindSettings() {
    5 数据分析（占位）
    ========================================================================== */
 function pageAnalysis() {
-  return `${topBar()}
+  return `${topBar({ sync: true })}
 <div id="pg-analysis" class="pg">
   <div class="phead"><div><h1>数据分析</h1><div class="sum"><span>功能开发中</span></div></div></div>
   <section class="card" style="align-items:flex-start;padding:32px 28px">
@@ -1495,7 +1498,9 @@ function render() {
     else a.removeAttribute('aria-current');
   });
   document.getElementById('view').innerHTML = r.render();
+  document.getElementById('dlgSlot').innerHTML = cloudDialog();
   try { r.bind(); } catch (e) { console.error('bind failed', e); }
+  bindCloudDialog();
   document.title = `TeamFlow · ${r.title}`;
 }
 

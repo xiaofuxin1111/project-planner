@@ -51,19 +51,46 @@ svg{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-l
 /* ---------- 3 主区与顶栏 ---------- */
 .main{width:100%;max-width:1680px;margin:0 auto;padding:28px 40px 36px;display:flex;flex-direction:column;gap:22px;min-width:0}
 .pg{display:flex;flex-direction:column;gap:22px;min-width:0}
-.top{display:flex;align-items:center;gap:14px;height:38px}
-.date{font-size:16px;color:var(--ink2)}
-.date b{font-weight:700;color:var(--ink);margin-left:6px}
+/* 顶栏：一行信息，不是一排盒子。
+   日期是主角，周切换退成它旁边的轻量箭头；工具和状态都不画边框，靠 hover 的浅底表达可点。 */
+.top{display:flex;align-items:center;gap:4px;height:44px}
 .sp{flex:1}
-.ctl{height:38px;border:1px solid #DAD6CC;background:#FFFDF6;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:0 14px;font-size:14px;color:var(--ink2)}
-.ctl:hover{background:#fff}
-.ctl svg{width:16px;height:16px}
-.ctl.sq,.ctl.ib{width:38px;padding:0;position:relative}
-.ctl.sq i,.ctl.ib i{position:absolute;top:8px;right:9px;width:7px;height:7px;border-radius:50%;background:var(--red)}
-.ctl.wk{min-width:180px;justify-content:space-between}
-.ctl.wk svg{width:12px;height:12px}
-.ctl.usr{gap:9px;padding:0 10px 0 8px}
-.ctl.usr svg:last-child{width:11px;height:11px}
+
+/* 日期：常规字重说日期，加粗说时间。两者同一行，不要各占一块。 */
+.tdate{font-size:15px;color:var(--muted);white-space:nowrap;letter-spacing:.1px}
+.tdate b{font-weight:700;color:var(--ink);margin-left:7px;font-variant-numeric:tabular-nums}
+
+/* 周切换：贴着日期右边，默认只有箭头显眼，悬停整块才浮出来 */
+.wknav{display:inline-flex;align-items:center;height:30px;border-radius:5px;padding:0 2px;margin-left:10px;color:var(--muted);transition:background .12s}
+.wknav:hover{background:#EDE9E0}
+.wknav button{width:22px;height:22px;border-radius:4px;display:grid;place-items:center;color:var(--faint)}
+.wknav button:hover{background:rgba(0,0,0,.06);color:var(--ink)}
+.wknav svg{width:13px;height:13px;stroke-width:2}
+.wknav span{font-size:13.5px;padding:0 7px;color:var(--ink2);font-variant-numeric:tabular-nums}
+
+/* 纯图标按钮：无边框，视觉重量压到跟文字齐平 */
+.icobtn{width:32px;height:32px;border-radius:5px;display:grid;place-items:center;color:var(--muted);position:relative;transition:background .12s,color .12s}
+.icobtn:hover{background:#EDE9E0;color:var(--ink)}
+.icobtn svg{width:17px;height:17px}
+.icobtn i{position:absolute;top:7px;right:8px;width:6px;height:6px;border-radius:50%;background:var(--red);box-shadow:0 0 0 2px var(--bg)}
+
+/* 细竖线：把「工具」和「我」分开，比再加一个盒子省事 */
+.tsep{width:1px;height:16px;background:var(--line);margin:0 8px;flex-shrink:0}
+
+/* 同步状态：它是背景信息不是按钮，所以只留一个小圆点和浅色文字 */
+.sync{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 9px;border-radius:5px;font-size:13px;color:#1F6B5C;white-space:nowrap;transition:background .12s}
+.sync i{width:7px;height:7px;border-radius:50%;background:currentColor;flex-shrink:0}
+.sync.on:hover{background:#E4F1EA}
+.sync.busy{color:#8A6B2A}
+.sync.busy:hover{background:#F6EEDC}
+.sync.off{color:#8A8F8B}
+.sync.off:hover{background:#EDE9E0}
+
+/* 用户：头像是唯一保留圆形的东西，因为它是人 */
+.tusr{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 8px 0 5px;border-radius:5px;transition:background .12s}
+.tusr:hover{background:#EDE9E0}
+.tusr .nm{font-size:13.5px;color:var(--ink2)}
+.tusr svg{width:12px;height:12px;color:var(--faint)}
 .av{width:26px;height:26px;border-radius:50%;background:#E4E0D6;border:1px solid #D5D1C6;display:grid;place-items:center;font-size:12px;color:var(--ink2);flex-shrink:0}
 
 /* ---------- 4 通用部件 ---------- */
@@ -287,14 +314,6 @@ dialog .hint{font-size:13.5px;color:var(--muted);margin-top:6px;line-height:1.55
 .dhead{font-size:13px;color:var(--faint);margin:12px 0 0;padding-bottom:2px}
 
 /* 同步状态 + 云端设置 */
-.sync{height:36px;padding:0 13px;border-radius:18px;display:inline-flex;align-items:center;gap:8px;font-size:13.5px;white-space:nowrap}
-.sync i{width:8px;height:8px;border-radius:50%;background:currentColor;flex-shrink:0}
-.sync.on{background:#DCEEE5;color:#1F6B5C}
-.sync.busy{background:#F4E8CD;color:#55431C}
-.sync.off{background:#EDE9E0;color:#5E6662}
-.sync:hover{filter:brightness(.97)}
-.ctl.cloud{gap:8px}
-.ctl.cloud svg{width:17px;height:17px}
 
 #dlgCloud{width:min(620px,94vw);padding:24px 26px 20px}
 .ch{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
@@ -627,12 +646,13 @@ dialog .hint{font-size:13.5px;color:var(--muted);margin-top:6px;line-height:1.55
   .nav em{display:none}
   .ver{margin-top:6px;padding:2px 10px 0}
   .main{padding:22px 22px 32px}
-  .ctl.cloud span{display:none}
-  .ctl.cloud{width:38px;padding:0;justify-content:center}
+  .wknav{margin-left:4px}
+}
+@media (max-width:860px){
+  /* 窄下来先撤周切换：它是最不急的那件 */
+  .wknav{display:none}
 }
 @media (max-width:760px){
-  /* 顶栏在这个宽度塞不下七件东西，先收掉次要的两件，避免挤成第二行只剩一个图标 */
-  .ctl.wk,.ctl.cloud{display:none}
   .dash,.r2,.r3{grid-template-columns:1fr}
   .pane{border-left:0;border-top:1px solid var(--line-soft)}
   .pane:first-child{border-top:0}
@@ -653,9 +673,9 @@ dialog .hint{font-size:13.5px;color:var(--muted);margin-top:6px;line-height:1.55
 }
 @media (max-width:700px){
   .main{padding:18px 14px 28px;gap:16px}
-  .top{height:auto;flex-wrap:wrap;gap:10px}
-  .date{font-size:15px;white-space:nowrap}
-  .ctl.usr{padding-right:8px}
+  .top{height:auto;flex-wrap:wrap;gap:6px}
+  .tdate{font-size:14.5px}
+  .tusr{padding-right:6px}
   .phead{flex-direction:column;align-items:stretch;gap:12px}
   .phead .tools{justify-content:flex-start;flex-wrap:wrap;gap:10px}
   .phead .tools>.btn{flex:1 1 0;min-width:0;justify-content:center;padding:0 10px}
@@ -730,10 +750,20 @@ dialog .hint{font-size:13.5px;color:var(--muted);margin-top:6px;line-height:1.55
   .fitem .body{grid-area:body}
   .fbtn{grid-area:btn;justify-self:start;align-self:start;margin:2px 18px 16px}
 }
+@media (max-width:520px){
+  /* 正常同步不占位——手机上地方不够，只在出问题时说话 */
+  .sync.on{display:none}
+  .tsep{display:none}
+}
 @media (max-width:430px){
-  .uname{display:none}
-  .ctl.usr{padding:0 6px;gap:6px}
-  .date b{display:none}
+  /* 名字交给头像里的字，时间留着：它是这一行里最该被看见的东西 */
+  .tusr .nm{display:none}
+  .tusr{padding:0 5px 0 4px;gap:0}
+  .tusr svg{display:none}
+  .tdate{font-size:13.5px}
+  .tdate b{margin-left:5px}
+  .icobtn{width:30px;height:30px}
+  .sync{padding:0 6px;font-size:12.5px}
 }
 @media (max-width:520px){
   .chart .labels>div{font-size:12.5px}
